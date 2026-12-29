@@ -1,0 +1,35 @@
+# Log rotation is set on both services, so container logs cannot fill the disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  build: .
+  env_file:
+    - path: .env
+      required: false
+    - path: .env.claude-code
+      required: false
+  environment:
+    DB_PATH: /data/auctions.db
+  volumes:
+    - ./data:/data
+    - ./config.yaml:/srv/config.yaml:ro
+  restart: unless-stopped
+  logging: *default-logging
+
+services:
+  worker:
+    <<: *app
+    command: python -m app.main
+
+  web:
+    <<: *app
+    command: uvicorn app.web.app:app --host 0.0.0.0 --port 8000
+    # The dashboard has no login, so it is only reachable from this machine.
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - worker

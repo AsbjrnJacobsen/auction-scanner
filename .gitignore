@@ -1,0 +1,6 @@
+.env
+.env.claude-code
+data/
+__pycache__/
+*.pyc
+.venv/

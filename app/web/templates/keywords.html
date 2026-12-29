@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Keywords - Auction scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f6f7f9; --fg: #1b1f24; --muted: #6b7280; --card: #ffffff;
+    --border: #e5e7eb; --good: #15803d; --good-bg: #dcfce7; --accent: #2563eb;
+    --danger: #dc2626; --danger-bg: #fee2e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --fg: #e5e7eb; --muted: #9ca3af; --card: #171a21;
+      --border: #2a2e37; --good: #4ade80; --good-bg: #14301f; --accent: #60a5fa;
+      --danger: #f87171; --danger-bg: #3a1414; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding: 20px 24px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { margin: 0 0 4px; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  a.back { color: var(--accent); text-decoration: none; font-size: 0.9rem; }
+  main { padding: 24px; max-width: 720px; }
+  .error { background: var(--danger-bg); color: var(--danger); padding: 10px 14px;
+    border-radius: 8px; margin-bottom: 16px; font-size: 0.9rem; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 20px; margin-bottom: 12px; display: flex; justify-content: space-between;
+    align-items: center; gap: 16px; }
+  .label { font-weight: 600; }
+  .terms { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+  button { cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--fg); padding: 8px 14px; font-size: 0.85rem; }
+  button.danger { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
+  .add-form { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px; margin-top: 24px; }
+  .add-form h2 { margin-top: 0; font-size: 1rem; }
+  .add-form label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 4px; }
+  .add-form input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); font-size: 0.95rem; }
+  .add-form .hint { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+  .add-form button { margin-top: 16px; background: var(--accent); color: white; border-color: var(--accent);
+    font-weight: 600; padding: 10px 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Keywords</h1>
+    <div class="sub">Watched categories. Changes apply from the next crawl cycle, without a restart.</div>
+  </div>
+  <a class="back" href="/">&larr; Back to items</a>
+</header>
+<main>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+  {% if not groups %}
+  <div class="sub">No keywords yet.</div>
+  {% endif %}
+
+  {% for g in groups %}
+  <div class="card">
+    <div>
+      <div class="label">{{ g.label }}</div>
+      <div class="terms">{{ g.terms|join(", ") }}</div>
+    </div>
+    <form method="post" action="/keywords/delete" class="delete-form" data-label="{{ g.label }}">
+      <input type="hidden" name="label" value="{{ g.label }}">
+      <button type="submit" class="danger">Delete</button>
+    </form>
+  </div>
+  {% endfor %}
+
+  <div class="add-form">
+    <h2>Add a category</h2>
+    <form method="post" action="/keywords/add">
+      <label for="label">Category name</label>
+      <input type="text" id="label" name="label" placeholder="e.g. Garden furniture" required>
+
+      <label for="terms">Keywords (comma-separated)</label>
+      <input type="text" id="terms" name="terms" placeholder="e.g. havemøbler, havesæt, parasol" required>
+      <div class="hint">Matches whole words, in any letter case, in link text and page text.</div>
+
+      <button type="submit">Add</button>
+    </form>
+  </div>
+</main>
+<script>
+// Reads the label from a data attribute (safely HTML-escaped by Jinja) instead
+// of interpolating it into an inline onsubmit string, which broke (and skipped
+// the confirmation) for labels containing a quote or apostrophe.
+document.querySelectorAll(".delete-form").forEach(function (form) {
+  form.addEventListener("submit", function (e) {
+    const label = form.dataset.label;
+    if (!confirm('Delete the category "' + label + '" and all its keywords?')) {
+      e.preventDefault();
+    }
+  });
+});
+</script>
+</body>
+</html>

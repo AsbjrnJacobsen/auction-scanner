@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auction scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f6f7f9; --fg: #1b1f24; --muted: #6b7280; --card: #ffffff;
+    --border: #e5e7eb; --good: #15803d; --good-bg: #dcfce7; --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --fg: #e5e7eb; --muted: #9ca3af; --card: #171a21;
+      --border: #2a2e37; --good: #4ade80; --good-bg: #14301f; --accent: #60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding: 20px 24px; border-bottom: 1px solid var(--border); }
+  h1 { margin: 0 0 4px; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  nav { padding: 12px 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  nav a { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+    color: var(--fg); text-decoration: none; font-size: 0.85rem; }
+  nav a.active { background: var(--accent); color: white; border-color: var(--accent); }
+  .tabs { padding: 4px 24px 0; display: flex; gap: 8px; }
+  .tabs a { padding: 8px 16px; border-radius: 8px 8px 0 0; border: 1px solid var(--border);
+    border-bottom: none; color: var(--muted); text-decoration: none; font-size: 0.9rem; font-weight: 600; }
+  .tabs a.active { color: var(--fg); background: var(--card); border-color: var(--border); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px; padding: 0 24px 24px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .card img { width: 100%; height: 140px; object-fit: cover; border-radius: 8px;
+    background: var(--border); }
+  .title { font-weight: 600; font-size: 0.95rem; line-height: 1.3; }
+  .row { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); }
+  .score { font-weight: 700; }
+  .score.good { color: var(--good); }
+  .badge { display: inline-block; background: var(--border); color: var(--muted);
+    padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; width: fit-content; }
+  .badge.good { background: var(--good-bg); color: var(--good); }
+  .countdown { font-size: 0.8rem; color: var(--muted); }
+  a.item-link { color: var(--accent); text-decoration: none; font-size: 0.85rem; }
+  .empty { padding: 40px 24px; color: var(--muted); }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  a.manage-link { color: var(--accent); text-decoration: none; font-size: 0.9rem; white-space: nowrap; }
+  .count-badge { background: var(--accent); color: white; border-radius: 999px;
+    padding: 2px 9px; font-size: 0.75rem; font-weight: 700; }
+  details.group summary { cursor: pointer; list-style: none; }
+  details.group summary::-webkit-details-marker { display: none; }
+  details.group .sublist { display: flex; flex-direction: column; gap: 10px; margin-top: 10px;
+    border-top: 1px solid var(--border); padding-top: 10px; }
+  details.group .subrow { display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.82rem; gap: 8px; }
+  details.group .subrow .row { font-size: 0.8rem; margin: 0; }
+  .usage-bar { padding: 8px 24px; font-size: 0.78rem; color: var(--muted);
+    border-bottom: 1px solid var(--border); background: var(--card); }
+  .usage-bar strong { color: var(--fg); }
+  .demo-bar { padding: 8px 24px; font-size: 0.85rem; font-weight: 600; background: var(--good-bg); color: var(--good); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Auction scanner</h1>
+    <div class="sub">
+      {% if item_groups|length != items|length %}{{ item_groups|length }} cards ({{ items|length }} items, same titles grouped){% else %}{{ items|length }} shown{% endif %}
+      - a "good deal" is worth at least {{ threshold }}x its price incl. buyer's premium
+    </div>
+  </div>
+  <a class="manage-link" href="/keywords">Manage keywords &rarr;</a>
+</header>
+{% if demo %}<div class="demo-bar">Demo: every auction, price and valuation on this page is made up.</div>{% endif %}
+<div class="usage-bar">
+  Language model: <strong>{{ llm_provider }}</strong> &middot; estimated API cost: <strong>${{ "%.3f"|format(usage.today_cost) }}</strong> today ({{ usage.today_calls }} calls)
+  &middot; <strong>${{ "%.3f"|format(usage.week_cost) }}</strong> last 7 days ({{ usage.week_calls }} calls)
+  {% if usage.week_by_type %}&middot; {% for t in usage.week_by_type %}{{ t.call_type }}: {% if t.untracked %}{{ t.n }} (cost not tracked){% else %}${{ "%.3f"|format(t.c) }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+</div>
+<div class="tabs">
+  <a href="/?view=all{{ '&category=' + (selected_category|urlencode) if selected_category }}"
+     class="{{ 'active' if view not in ('deals', 'closed') else '' }}">All auctions ({{ all_count }})</a>
+  <a href="/?view=deals{{ '&category=' + (selected_category|urlencode) if selected_category }}"
+     class="{{ 'active' if view == 'deals' else '' }}">Good deals ({{ deal_count }})</a>
+  <a href="/?view=closed{{ '&category=' + (selected_category|urlencode) if selected_category }}"
+     class="{{ 'active' if view == 'closed' else '' }}">Closed ({{ closed_count }})</a>
+</div>
+<nav>
+  <a href="/?view={{ view|urlencode }}" class="{{ 'active' if not selected_category else '' }}">All categories</a>
+  {% for c in categories %}
+  <a href="/?view={{ view|urlencode }}&category={{ c|urlencode }}" class="{{ 'active' if selected_category == c else '' }}">{{ c }}</a>
+  {% endfor %}
+</nav>
+
+{% if not items %}
+<div class="empty">
+  {% if view == 'deals' %}No good deals yet (nothing at {{ threshold }}x or more). There are {{ all_count }} auctions under "All auctions".
+  {% elif view == 'closed' %}No closed auctions yet.
+  {% else %}Nothing found yet. {% if llm_provider == "off" %}The language model is off, so pages are not read. See LLM_PROVIDER in .env.example.{% else %}The worker crawls in the background.{% endif %}{% endif %}
+</div>
+{% else %}
+<div class="grid">
+  {% for g in item_groups %}
+  {% set it = g.best %}
+  <div class="card">
+    {% if it.image_url %}<img src="{{ it.image_url }}" alt="">{% endif %}
+    <div class="title">{{ it.title or "No title" }}{% if g.count > 1 %} <span class="count-badge">&times;{{ g.count }}</span>{% endif %}</div>
+    {% if it.deal_score %}
+      <div class="badge {{ 'good' if it.deal_score >= threshold else '' }}">{{ "%.2f"|format(it.deal_score) }}x</div>
+    {% endif %}
+    <div class="row"><span>Bid</span><span>{% if it.current_bid is not none %}{{ it.current_bid }} {{ it.currency }}{% else %}no bid{% endif %}</span></div>
+    {% if it.estimated_total_value %}
+    <div class="row"><span>Estimated value</span><span>{{ "%.0f"|format(it.estimated_total_value) }} DKK</span></div>
+    {% endif %}
+    <div class="row"><span>Auction house</span><span>{{ it.site_name }}</span></div>
+    {% if it.location %}<div class="row"><span>Location</span><span>{{ it.location }}</span></div>{% endif %}
+    <div class="countdown" data-closing="{{ it.closing_utc }}">{{ it.closing_at or "" }}</div>
+
+    {% if g.count > 1 %}
+    <details class="group">
+      <summary class="item-link">Show all {{ g.count }} lots &darr;</summary>
+      <div class="sublist">
+        {% for sub in g.lots %}
+        <div class="subrow">
+          <div>
+            {% if sub.deal_score %}<span class="badge {{ 'good' if sub.deal_score >= threshold else '' }}">{{ "%.2f"|format(sub.deal_score) }}x</span>{% endif %}
+            <div class="row"><span>Bid</span><span>{% if sub.current_bid is not none %}{{ sub.current_bid }} {{ sub.currency }}{% else %}no bid{% endif %}</span></div>
+            <div class="countdown" data-closing="{{ sub.closing_utc }}">{{ sub.closing_at or "" }}</div>
+          </div>
+          {% if sub.link %}<a class="item-link" href="{{ sub.link }}" target="_blank" rel="noopener">Open &rarr;</a>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% elif it.link %}
+    <a class="item-link" href="{{ it.link }}" target="_blank" rel="noopener">Open listing &rarr;</a>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<script>
+function fmtLeft(ms) {
+  if (ms <= 0) return "Closed";
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
+  const d = Math.floor(h / 24);
+  if (d > 0) return d + "d " + (h % 24) + "h left";
+  return h + "h " + m + "m left";
+}
+function tick() {
+  document.querySelectorAll(".countdown[data-closing]").forEach(el => {
+    const raw = el.getAttribute("data-closing");
+    if (!raw) return;
+    const t = Date.parse(raw);
+    if (isNaN(t)) { el.textContent = raw; return; }
+    el.textContent = fmtLeft(t - Date.now());
+  });
+}
+tick();
+setInterval(tick, 30000);
+</script>
+</body>
+</html>

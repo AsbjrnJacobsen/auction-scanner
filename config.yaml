@@ -1,0 +1,67 @@
+# Watch list. It fills the database the first time the program starts. After
+# that, edit the list on the dashboard (/keywords); changes here have no effect
+# unless you delete the database.
+#
+# A term matches whole words only, in any letter case. The terms are Danish
+# because the pages are: "sko" (shoes) must not match "diskotek".
+watch_keywords:
+  - label: "3D printers"
+    terms: ["3d printer", "3d-printer", "filament"]
+  - label: "Computer parts"
+    terms: ["ssd", "nvme", "grafikkort", "bundkort", "processor"]
+  - label: "Game consoles"
+    terms: ["playstation", "xbox", "nintendo", "spillekonsol"]
+  - label: "Tools"
+    terms: ["boremaskine", "rundsav", "værktøjskasse"]
+  - label: "Shoes"
+    terms: ["sko", "sneakers", "støvler"]
+
+# Auction houses to crawl. This one is made up and switched off, so the program
+# visits no website until you add one yourself. The list is read when the worker
+# starts: changes apply then, and a site you remove is no longer visited.
+#
+# BEFORE YOU ADD A REAL SITE: read its robots.txt and its terms, and ask for
+# permission if they restrict automated access. The program does not check that
+# for you.
+seed_sites:
+  - name: "Example Auction House"
+    enabled: false
+    base_url: "https://auctions.example"
+    listing_url: "https://auctions.example/"
+
+    # Optional: the site's own search page. {q} is the search term. Without it,
+    # only links on listing_url are found.
+    search_url_template: "https://auctions.example/search?q={q}"
+    # Only follow search results whose address contains this text.
+    search_result_href_contains: "/lot/"
+    # Only use links under this heading, e.g. when closed auctions are listed too.
+    # search_active_section_heading: "Active auctions"
+    # Set to true when a search result is an auction with many lots, not one lot.
+    # search_expand_sessions: false
+
+    # Optional: blocks that change on every visit, such as "newest auctions".
+    # They must be removed before the page is compared with the last visit.
+    # Otherwise every page looks new, and every visit pays for a model call.
+    remove_selectors: ["#featured-panel"]     # CSS selectors
+    remove_sections: ["Newest auctions"]      # heading of the <div> to remove
+    # Emergency brake: read each item once and never again. Bids go stale.
+    # extract_once: true
+
+    # Optional: the front page links to catalogues, and each lists its lots.
+    # catalog:
+    #   link_pattern: '/catalog/\d+$'
+    #   item_selector: "div.product"
+    #   text_selector: ".description"
+    #   link_selector: "a[href*='/product/']"
+
+    # Optional: the site has a JSON search API. Then no model is needed at all.
+    # The expected format is described in app/crawler.py (crawl_json_api).
+    # json_api:
+    #   url: "https://auctions.example/api/items.json?page={page}&q={q}"
+    #   ignore_terms: []
+
+crawl:
+  max_listing_links_per_site: 60
+  max_search_result_links_per_site: 150
+  request_timeout_seconds: 20
+  user_agent: "Mozilla/5.0 (compatible; AuctionScanner/1.0; personal use)"
