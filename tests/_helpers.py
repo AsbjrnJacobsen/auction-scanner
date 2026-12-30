@@ -32,7 +32,7 @@ def bootstrap(db_name: str, valuation_enabled: str = "true", provider: str = "an
     os.environ["ALERT_EMAIL_TO"] = ""
     os.environ["VALUATION_ENABLED"] = valuation_enabled
     os.environ["DASHBOARD_HOSTS"] = "testserver"  # the host name FastAPI's TestClient uses
-    for name in ("DISCOVERY_ENABLED", "DEMO_MODE", "DEAL_SCORE_THRESHOLD", "BUYER_PREMIUM_PERCENT",
+    for name in ("DISCOVERY_ENABLED", "DEMO_MODE", "SHOW_IMAGES", "DEAL_SCORE_THRESHOLD", "BUYER_PREMIUM_PERCENT",
                  "CLAUDE_EXTRACT_MODEL", "CLAUDE_VALUE_MODEL"):
         os.environ[name] = ""
 

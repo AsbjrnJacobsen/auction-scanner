@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import db
-from app.config import DASHBOARD_HOSTS, DEAL_SCORE_THRESHOLD, DEMO_MODE, LLM_PROVIDER, WATCH_KEYWORDS
+from app.config import DASHBOARD_HOSTS, DEAL_SCORE_THRESHOLD, DEMO_MODE, LLM_PROVIDER, SHOW_IMAGES, WATCH_KEYWORDS
 from app.crawler import _parse_closing_at
 from app.fetch import is_http_url
 
@@ -132,6 +132,7 @@ def index(
             "usage": db.get_usage_summary(),
             "llm_provider": LLM_PROVIDER,
             "demo": DEMO_MODE,
+            "show_images": SHOW_IMAGES,
         },
     )
 

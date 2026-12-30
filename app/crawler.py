@@ -89,9 +89,19 @@ def _parse_closing_at(raw: str | None) -> datetime | None:
     # Fallback for free-text dates (e.g. Danish "6. september 2026 kl. 18:56")
     # that the LLM couldn't normalize to ISO.
     try:
-        dt = dateparser.parse(raw, _DANISH_DATES, dayfirst=True, fuzzy=True)
-        if dt and dt.tzinfo is None:
+        # dateutil fills in what is missing from a default. Two of them show what that was.
+        dt, other = (
+            dateparser.parse(raw, _DANISH_DATES, dayfirst=True, fuzzy=True, default=default)
+            for default in (datetime(2000, 1, 1), datetime(2004, 2, 2))
+        )
+        if (dt.month, dt.day) != (other.month, other.day):
+            return None  # "i morgen kl. 10:00" (tomorrow): the day would be a guess
+        if dt.tzinfo is None:
             dt = dt.replace(tzinfo=_LOCAL_TZ)
+        now = datetime.now(timezone.utc)
+        if dt.year != other.year:  # no year: the nearest one
+            dt = min((dt.replace(year=now.year + n) for n in (-1, 0, 1)), key=lambda d: abs(d - now))
+        dt.utcoffset()  # refuses a time zone such as +25:00
         return dt
     except (ValueError, OverflowError):
         return None
@@ -165,6 +175,10 @@ def _row_to_dict(row) -> dict:
     return {k: row[k] for k in row.keys()}
 
 
+def _has_closed(closing_at: datetime | None) -> bool:
+    return closing_at is not None and closing_at <= datetime.now(timezone.utc)
+
+
 def _maybe_notify(item_id: int, item_row) -> None:
     item = _row_to_dict(item_row)
     score = item.get("deal_score")
@@ -172,7 +186,7 @@ def _maybe_notify(item_id: int, item_row) -> None:
         return
 
     closing_at = _parse_closing_at(item.get("closing_at"))
-    if closing_at and closing_at <= datetime.now(timezone.utc):
+    if _has_closed(closing_at):
         return  # too late to bid
 
     if score >= DEAL_SCORE_THRESHOLD and not item.get("notified_deal_at"):
@@ -284,28 +298,24 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
         # is safe to skip just because the page itself didn't change.
         item_id = existing["id"]
     elif _titleless.get(url) == content_hash:
-        if existing is None:
-            return
-        item_id = existing["id"]
+        return
     else:
         fields = llm.extract_listing_fields(model_text)
         if fields is None:
             log.warning("Skipping %s - field extraction failed", url)
             return
 
-        if not fields.get("title"):
+        if not (_as_text(fields.get("title")) or "").strip():
             # Nothing usable was found (a sparse or closed listing, or a page that
             # failed to load properly). A new item would be a useless card. For a
             # known item, keep everything we have - writing this would erase its
-            # bid and closing time. Either way, don't pay for the same text again.
+            # bid and closing time. But don't value it or send an alert on that
+            # old bid, and don't pay for the same text again.
             log.warning("Extraction found no title, nothing stored: %s", url)
             _titleless[url] = content_hash
-            if existing is None:
-                return
-            item_id = existing["id"]
-        else:
-            item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, label)
-            db.update_item_fields(item_id, {**_checked_fields(fields), "content_hash": content_hash})
+            return
+        item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, label)
+        db.update_item_fields(item_id, {**_checked_fields(fields), "content_hash": content_hash})
 
     # Read back the current row rather than reusing `fields`: on the
     # content_unchanged path there is no fresh `fields` dict at all, and
@@ -318,7 +328,9 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
     # VALUATION_ENABLED was off during earlier crawls and just got turned on.
     failed_at = _valuation_failed_at.get(item_id)
     valuation_paused = failed_at is not None and time.monotonic() - failed_at < VALUATION_RETRY_SECONDS
-    if VALUATION_ENABLED and current["estimated_total_value"] is None and not valuation_paused:
+    # Nobody can bid on a closed item, so its value is not worth paying for.
+    closed = _has_closed(_parse_closing_at(current["closing_at"]))
+    if VALUATION_ENABLED and current["estimated_total_value"] is None and not valuation_paused and not closed:
         try:
             valuation = llm.estimate_value(
                 current["title"], current["description"], current["category"], current["quantity"]

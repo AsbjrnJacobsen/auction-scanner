@@ -81,6 +81,19 @@ def test_danish_month_names():
             assert (found.year, found.month, found.day, found.hour, found.minute) == (2026, number, 6, 18, 56), (text, found)
 
 
+def test_a_date_that_is_not_all_there_is_not_guessed():
+    """dateutil fills in today, so "i morgen kl. 10:00" (tomorrow) became today: closed, and never valued."""
+    from app.crawler import _parse_closing_at as p
+    for text in ("i morgen kl. 10:00", "kl. 10:00", "fredag kl. 10:00", "2099-01-15T12:00:00+25:00"):
+        assert p(text) is None, (text, p(text))
+    now = datetime.now(timezone.utc)
+    names = "januar februar marts april maj juni juli august september oktober november december".split()
+    for days in (-30, 30):  # without a year it is the nearest one, also across New Year
+        day = now + timedelta(days=days)
+        found = p(f"{day.day}. {names[day.month - 1]} kl. 12:00")
+        assert (found.year, found.month, found.day) == (day.year, day.month, day.day), found
+
+
 def test_failed_valuation_is_paused():
     from app import crawler, db, llm
     db.init_db()
@@ -203,6 +216,45 @@ def test_item_counts_as_seen_when_its_page_could_not_be_read():
     assert not row()["last_seen_at"].startswith("2020")
 
 
+def test_a_page_that_cannot_be_read_gives_no_alert():
+    """The stored bid and closing time are from an earlier visit. The item can be sold by now."""
+    from app import crawler, db, llm, notifier
+
+    alerts = []
+    notifier.deal_alert = lambda item: alerts.append(item["current_bid"])  # returns None: not sent, so it is tried again
+    good = {"title": "Opdigtet cykel", "current_bid": 100, "currency": "DKK", "closing_at": "2099-01-01T12:00:00"}
+    llm.estimate_value = lambda *a: {"estimated_total_value_dkk": 5000}
+    site = db.upsert_site("Ulaeselig test", "https://ulaeselig.test", "https://ulaeselig.test/", source="seed")
+
+    def visit(text, fields):
+        crawler.get = lambda url: SimpleNamespace(text=f"<h1>{text}</h1>")
+        llm.extract_listing_fields = lambda text: fields
+        crawler._process_item_page(site, "https://ulaeselig.test/1", "Test")
+
+    visit("Opdigtet cykel", good)
+    assert alerts == [100]
+    for _ in range(2):  # the second visit finds the text among those that gave no title
+        visit("Siden findes ikke", {"title": None})
+    visit("Siden er tom", dict(good, title="  ", current_bid=1))
+    assert alerts == [100], alerts
+    assert db.get_item_by_url("https://ulaeselig.test/1")["title"] == "Opdigtet cykel"
+    visit("Opdigtet cykel igen", dict(good, current_bid=150))
+    assert alerts == [100, 150]
+
+
+def test_a_closed_item_is_not_valued():
+    from app import crawler, db, llm
+
+    calls = []
+    llm.estimate_value = lambda *a: calls.append(1)
+    site = db.upsert_site("Lukket test", "https://lukket.test", "https://lukket.test/", source="seed")
+    for number, closing_at in enumerate(["2020-01-01T12:00:00", "2099-01-01T12:00:00", None, "snart"]):
+        crawler.get = lambda url: SimpleNamespace(text=f"<h1>Opdigtet stol {number}</h1>")
+        llm.extract_listing_fields = lambda text: {"title": "Opdigtet stol", "current_bid": 100, "closing_at": closing_at}
+        crawler._process_item_page(site, f"https://lukket.test/{number}", "Test")
+    assert len(calls) == 3, f"{len(calls)} valuations, expected all but the closed one"
+
+
 def test_answer_that_is_not_json_is_paid_for_once():
     from app import crawler, db, llm
 
@@ -258,12 +310,15 @@ if __name__ == "__main__":
     r.step("no alert after closing, closing soon only near it", test_no_alert_after_closing)
     r.step("naive times are Danish", test_naive_times_are_danish)
     r.step("Danish month names", test_danish_month_names)
+    r.step("incomplete date is not guessed", test_a_date_that_is_not_all_there_is_not_guessed)
     r.step("failed valuation is paused", test_failed_valuation_is_paused)
     r.step("valuation that raises is paused too", test_valuation_that_raises_is_paused_too)
     r.step("valuation that is not a number is not stored", test_valuation_that_is_not_a_number_is_not_stored)
     r.step("valuation with unexpected text fields is paid for once", test_valuation_with_unexpected_text_fields_is_paid_for_once)
     r.step("bid that is not a number does not keep the old score", test_bid_that_is_not_a_number_does_not_keep_the_old_score)
     r.step("item counts as seen when its page could not be read", test_item_counts_as_seen_when_its_page_could_not_be_read)
+    r.step("page that cannot be read gives no alert", test_a_page_that_cannot_be_read_gives_no_alert)
+    r.step("closed item is not valued", test_a_closed_item_is_not_valued)
     r.step("answer that is not JSON is paid for once", test_answer_that_is_not_json_is_paid_for_once)
     r.step("changed premium reaches unchanged items", test_changed_premium_reaches_items_whose_page_is_the_same)
     r.step("titleless page extracted once per content", test_titleless_page_is_extracted_once_per_content)

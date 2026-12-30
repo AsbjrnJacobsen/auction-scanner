@@ -103,7 +103,7 @@
   {% for g in item_groups %}
   {% set it = g.best %}
   <div class="card">
-    {% if it.image_url %}<img src="{{ it.image_url }}" alt="">{% endif %}
+    {% if show_images and (it.image_url or "").startswith("https://") %}<img src="{{ it.image_url }}" alt="" referrerpolicy="no-referrer" loading="lazy">{% endif %}
     <div class="title">{{ it.title or "No title" }}{% if g.count > 1 %} <span class="count-badge">&times;{{ g.count }}</span>{% endif %}</div>
     {% if it.deal_score %}
       <div class="badge {{ 'good' if it.deal_score >= threshold else '' }}">{{ "%.2f"|format(it.deal_score) }}x</div>

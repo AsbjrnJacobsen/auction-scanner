@@ -1,6 +1,15 @@
+# Settings and secrets
 .env
-.env.claude-code
+.env.*
+!.env.example
+
+# Collected data
 data/
+*.db
+*.db-*
+*.sqlite*
+*.log
+
 __pycache__/
 *.pyc
 .venv/

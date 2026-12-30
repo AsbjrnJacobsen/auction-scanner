@@ -155,7 +155,7 @@ def test_process_item_page_direct():
             "quantity": 12,
             "category": "Kontor",
             "location": "Testby",
-            "closing_at": "2026-09-06T18:56:00",
+            "closing_at": "2099-09-06T18:56:00",
             "reserve_met": False,
         }
 
@@ -276,6 +276,29 @@ def test_dashboard_never_groups_unrelated_titleless_items():
     )
     assert "&times;2" not in resp.text, "two unrelated titleless items must not be merged into one x2 group"
     assert "No title" in resp.text
+
+
+def test_pictures_are_only_loaded_when_asked_for():
+    """The address comes from the auction page. Loading it tells its owner who is looking, and when."""
+    from app import db
+    from app.web import app as web
+
+    site_id = db.upsert_site("Picture test", "https://picture.test", "https://picture.test/", source="seed")
+    for n, address in enumerate(["https://picture.test/a.jpg", "http://192.0.2.7/b.gif", "data:image/png;base64,AA"]):
+        item_id = db.insert_item(site_id, f"https://picture.test/{n}", "Pictures")
+        db.update_item_fields(item_id, {"title": f"Item {n}", "current_bid": 1.0, "image_url": address})
+
+    from fastapi.testclient import TestClient
+
+    client = TestClient(web.app)
+    assert "<img" not in client.get("/?category=Pictures").text
+    web.SHOW_IMAGES = True
+    try:
+        page = client.get("/?category=Pictures").text
+    finally:
+        web.SHOW_IMAGES = False
+    assert page.count("<img") == 1, "only https addresses"
+    assert '<img src="https://picture.test/a.jpg" alt="" referrerpolicy="no-referrer"' in page
 
 
 def test_dashboard_counts_respect_category_filter():
@@ -450,6 +473,7 @@ if __name__ == "__main__":
     r.step("closing_at parsing", test_closing_at_parsing)
     r.step("dashboard groups identical titles", test_dashboard_groups_identical_titles)
     r.step("dashboard never groups unrelated titleless items", test_dashboard_never_groups_unrelated_titleless_items)
+    r.step("pictures are only loaded when asked for", test_pictures_are_only_loaded_when_asked_for)
     r.step("dashboard counts respect category filter", test_dashboard_counts_respect_category_filter)
     r.step("category with special chars is urlencoded", test_category_with_special_chars_is_urlencoded)
     r.step("keywords page label with quote renders safely", test_keywords_page_label_with_quote_renders_safely)

@@ -67,7 +67,7 @@ Open http://127.0.0.1:8000.
 
 To use it for real:
 
-1. Add a site to `config.yaml`. The only one there is made up and disabled. **Read the site's robots.txt and terms first**, and ask for permission if they restrict automated access or reuse.
+1. Add a site to `config.yaml`. The only one there is made up and disabled. **Read the site's robots.txt and terms first**, and ask for permission if they restrict automated access or reuse. Git tracks `config.yaml`, so your sites and watch list go along if you push the repository.
 2. Copy `.env.example` to `.env` and choose an `LLM_PROVIDER`. `anthropic_api` costs money per call.
 3. Start the worker with `python -m app.main` and the dashboard with `uvicorn app.web.app:app`, or start both with `docker compose up --build` (needs Docker Compose 2.24.0 or later).
 
@@ -79,7 +79,7 @@ For `claude_code_cli` in Docker, set `INSTALL_CLAUDE_CLI=true` in `.env` and put
 python tests/run_all.py
 ```
 
-Result on 30 December 2026 (Windows, Python 3.12): 101 passed, 0 failed. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
+Result on 30 December 2026 (Python 3.12, Windows and Linux): 105 passed, 0 failed. A GitHub Actions workflow is set up to run the tests and build the demo database on both systems. It has not run on GitHub yet. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
 
 While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now puts replaced functions back after each test.
 
@@ -90,9 +90,10 @@ Not tested in this copy: real model calls, real auction sites, sending e-mail, a
 - **The valuations have not been checked against real sale prices.** Use them to sort the list, not to decide a bid.
 - `VALUATION_ENABLED=false` only stops valuation. Field extraction continues until `LLM_PROVIDER=off`.
 - With the model off, new matches on ordinary sites are written to the log but not read or stored. Items that are already stored are still fetched to see if they changed.
-- A valuation that fails is tried again after 24 hours, or when the worker restarts. Each try can cost money.
+- Closed items are not valued. A valuation that fails is tried again after 24 hours, or when the worker restarts. Each try can cost money.
 - An item without a closing time counts as closed when the crawler has not seen it for 7 days.
-- The dashboard loads pictures straight from the addresses found on the auction sites.
+- Pictures are off. With `SHOW_IMAGES=true`, your browser loads them from the addresses found on the auction pages, so their owners can see your IP address and when you look.
+- When a known page can no longer be read, the item keeps its last bid on the dashboard, but it gives no alert. That does not hold for a site with `extract_once`, because its known items are never read again.
 - A metered call that times out is not in the log, but it may still be billed.
 - The metered API has no spending cap in the program. Set one in the Anthropic Console.
 - The cost estimate uses a price table in the code (`app/llm.py`). For a model that is not in the table, the tokens are counted as $0, with a warning in the log, and only its web searches get a price.

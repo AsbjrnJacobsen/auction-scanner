@@ -72,6 +72,9 @@ DB_PATH = _env("DB_PATH", str(_PROJECT_ROOT / "data" / "auctions.db"))
 # Host names the dashboard answers to. Anything else is refused.
 DASHBOARD_HOSTS = [host.strip() for host in _env("DASHBOARD_HOSTS", "127.0.0.1,localhost").split(",")]
 
+# The picture addresses come from the auction pages, so loading them is a choice.
+SHOW_IMAGES = _env_bool("SHOW_IMAGES")
+
 # Set by app/demo.py: shows a "made-up data" banner on the dashboard.
 DEMO_MODE = _env_bool("DEMO_MODE")
 
