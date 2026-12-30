@@ -79,7 +79,7 @@ For `claude_code_cli` in Docker, set `INSTALL_CLAUDE_CLI=true` in `.env` and put
 python tests/run_all.py
 ```
 
-Result on 30 December 2026 (Python 3.12, Windows and Linux): 105 passed, 0 failed. A GitHub Actions workflow is set up to run the tests and build the demo database on both systems. It has not run on GitHub yet. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
+Result on 30 December 2026 (Python 3.12, Windows and Linux): 105 passed, 0 failed. GitHub Actions runs the tests and builds the demo database on both systems for every change. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
 
 While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now puts replaced functions back after each test.
 
