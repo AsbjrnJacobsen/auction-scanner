@@ -71,7 +71,8 @@ class _DanishDates(dateparser.parserinfo):
 _DANISH_DATES = _DanishDates()
 
 
-def _parse_closing_at(raw: str | None) -> datetime | None:
+def _parse_closing_at(raw: str | None, near: datetime | None = None) -> datetime | None:
+    """A date without a year is the one nearest to `near`, which is now unless something else is given."""
     if not raw:
         return None
     # Try strict ISO 8601 first - the LLM is instructed to emit this format.
@@ -98,21 +99,24 @@ def _parse_closing_at(raw: str | None) -> datetime | None:
             return None  # "i morgen kl. 10:00" (tomorrow): the day would be a guess
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=_LOCAL_TZ)
-        now = datetime.now(timezone.utc)
+        near = near or datetime.now(timezone.utc)
         if dt.year != other.year:  # no year: the nearest one
-            dt = min((dt.replace(year=now.year + n) for n in (-1, 0, 1)), key=lambda d: abs(d - now))
+            dt = min((dt.replace(year=near.year + n) for n in (-1, 0, 1)), key=lambda d: abs(d - near))
         dt.utcoffset()  # refuses a time zone such as +25:00
         return dt
     except (ValueError, OverflowError):
         return None
 
 
-def _with_year(raw: str | None) -> str | None:
+def _with_year(raw: str | None, stored: str | None) -> str | None:
     """"6. juli kl. 18:00" is the nearest July on the day it is read. Stored like
-    that, it would mean the next one half a year later, and the item would open again."""
-    closing_at = _parse_closing_at(raw)
+    that, it would mean the next one half a year later, and the item would open again.
+    The same date read again later is still the one that is stored."""
+    closing_at, known = _parse_closing_at(raw), _parse_closing_at(stored)
     if closing_at is None:
         return raw
+    if known is not None and _parse_closing_at(raw, near=known) == known:
+        closing_at = known
     try:
         datetime.fromisoformat(raw)
         return raw
@@ -155,21 +159,25 @@ def _as_text(value) -> str | None:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _checked_fields(fields: dict) -> dict:
+def _checked_fields(fields: dict, existing=None) -> dict:
     """What the model answered, in the types the database and the score need. A
     bid of "unknown" used to be stored as text. The score then failed, so the old
     one stayed, and the stored hash kept the page from being read again."""
     quantity = _finite_number(fields.get("quantity"))
+    if not quantity or quantity < 1:  # not found on the page, so nothing says that it has changed
+        quantity = (existing["quantity"] if existing is not None else None) or 1
     reserve_met = fields.get("reserve_met")
     return {
         "title": _as_text(fields["title"]),
         "description": _as_text(fields.get("description")),
         "currency": _as_text(fields.get("currency")) or "DKK",
         "current_bid": _finite_number(fields.get("current_bid")),
-        "quantity": int(quantity) if quantity and quantity >= 1 else 1,
+        "quantity": int(quantity),
         "category": _as_text(fields.get("category")),
         "location": _as_text(fields.get("location")),
-        "closing_at": _with_year(_as_text(fields.get("closing_at"))),
+        "closing_at": _with_year(
+            _as_text(fields.get("closing_at")), existing["closing_at"] if existing is not None else None
+        ),
         "reserve_met": reserve_met if isinstance(reserve_met, bool) else None,
     }
 
@@ -218,13 +226,13 @@ def _maybe_notify(item_id: int, item_row) -> None:
 
 
 _TIME_PART = r"\d+\s*(?:dage?|timer?|minut(?:ter)?|min|sekund(?:er)?|sek|[dtms])\b"
-# "6 t 16 m 43 s", "2 dage, 3 timer og 5 minutter", "om 45 minutter" and "01:23:45".
-# One part alone needs "om" (in), or a warranty of "12 timer" would be one. A clock
-# time with seconds after a date or "kl." is a closing time, which must be noticed.
+_MORE_TIME = rf"\s*,?\s*(?:og\s+)?{_TIME_PART}"
+# "6 t 16 m 43 s" and "2 dage, 3 timer og 5 minutter" can only be countdowns. "45 minutter"
+# and "01:23:45" can also be a warranty or a closing time, and a new closing time must
+# be noticed. They only count after a word that says how much time is left.
 _COUNTDOWN_RE = re.compile(
-    rf"\b{_TIME_PART}(?:(?:\s*,|\s+og)?\s+{_TIME_PART}){{1,3}}"
-    rf"|(?<=\bom ){_TIME_PART}"
-    r"|(?<!\d{4} )(?<!\d{4}T)(?<!\bkl )(?<!\bkl\. )\b\d{1,3}:[0-5]\d:[0-5]\d\b",
+    rf"\b{_TIME_PART}(?:{_MORE_TIME}){{1,3}}"
+    rf"|\b(?:om|tilbage|resterende tid)\s*:?\s*(?:{_TIME_PART}(?:{_MORE_TIME}){{0,3}}|\d{{1,3}}:[0-5]\d:[0-5]\d\b)",
     re.IGNORECASE,
 )
 
@@ -331,8 +339,11 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
             _titleless[url] = content_hash
             return
         item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, keyword_label)
-        image_url = page_image(resp.text, page_url(resp, url))
-        db.update_item_fields(item_id, {**_checked_fields(fields), "image_url": image_url, "content_hash": content_hash})
+        db.update_item_fields(item_id, {**_checked_fields(fields, existing), "content_hash": content_hash})
+
+    image_url = page_image(resp.text, page_url(resp, url))
+    if image_url and (existing is None or image_url != existing["image_url"]):
+        db.update_item_fields(item_id, {"image_url": image_url})
 
     # Read back the current row rather than reusing `fields`: on the
     # content_unchanged path there is no fresh `fields` dict at all, and

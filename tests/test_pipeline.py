@@ -160,12 +160,15 @@ def test_a_smaller_lot_does_not_keep_the_value_of_the_big_one():
     assert visit("12 stole, nyt bud", 12, bid=200) == (1800, 1800 / 240)
     assert visit("1 stol", 1) == (150, 150 / 120)  # 1800 / 12
     assert visit("12 stole igen", 12) == (1800, 1800 / 120)
+    # No number in the answer means that it was not found, not that there is one chair.
+    assert visit("Stole", None) == (1800, 1800 / 120)
     assert len(calls) == 1, "a corrected quantity must not cost a new valuation"
 
 
 def test_a_date_without_a_year_does_not_come_back_next_year():
     """"6. juli 18:00" means the nearest July. Read again half a year later, that
     is the next one, and a closed auction would open again on the dashboard."""
+    from datetime import datetime, timedelta
     from types import SimpleNamespace
     from app import db, crawler, llm
 
@@ -183,6 +186,22 @@ def test_a_date_without_a_year_does_not_come_back_next_year():
         llm.extract_listing_fields = lambda text: {"title": "Opdigtet vare", "closing_at": answer}
         crawler._process_item_page(site_id, url, "Test")
         assert db.get_item_by_url(url)["closing_at"] == stored
+
+    # The page changes long after the item closed, and is read again: it is still the same July.
+    # A new date on the same page is the nearest one.
+    now = datetime.now(crawler._LOCAL_TZ)
+    closed = (now - timedelta(days=250)).replace(hour=18, minute=0, second=0, microsecond=0)
+    item = db.get_item_by_url("https://aar.test/0")
+    db.update_item_fields(item["id"], {"closing_at": closed.isoformat()})
+    months = "januar februar marts april maj juni juli august september oktober november december".split()
+    soon = (now + timedelta(days=20)).replace(hour=18, minute=0, second=0, microsecond=0)
+    for text, moment in (("a", closed), ("b", soon)):
+        crawler.get = lambda url: SimpleNamespace(text=f"<h1>{text}</h1>")
+        llm.extract_listing_fields = lambda t: {
+            "title": "Opdigtet vare", "closing_at": f"{moment.day}. {months[moment.month - 1]} kl. 18:00"}
+        crawler._process_item_page(site_id, "https://aar.test/0", "Test")
+        stored = crawler._parse_closing_at(db.get_item_by_url("https://aar.test/0")["closing_at"])
+        assert stored.date() == moment.date(), (stored, moment)
 
 
 def test_process_item_page_direct():

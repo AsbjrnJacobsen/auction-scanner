@@ -455,10 +455,16 @@ def test_normalize_for_hash_strips_live_countdowns():
     for one, other in (("Slutter om 01:23:45", "Slutter om 01:23:44"),
                        ("Tid tilbage: 2 dage 3 timer", "Tid tilbage: 2 dage 2 timer"),
                        ("2 dage, 3 timer og 5 minutter", "2 dage, 3 timer og 4 minutter"),
-                       ("Slutter om 45 minutter", "Slutter om 15 minutter")):
+                       ("Slutter om 45 minutter", "Slutter om 15 minutter"),
+                       ("Tid tilbage: 59 sekunder", "Tid tilbage: 58 sekunder"),
+                       ("Resterende tid 01:23:45", "Resterende tid 01:23:44"),
+                       ("Tid tilbage: 2 dage,3 timer", "Tid tilbage: 2 dage,2 timer")):
         assert _normalize_for_hash(one) == _normalize_for_hash(other), (one, other)
     for one, other in (("Slutter 01-09-2099 18:00:00", "Slutter 01-09-2099 18:05:00"),
                        ("Slutter kl. 18:00:00", "Slutter kl. 18:05:00"),
+                       ("Slutter kl.18:00:00", "Slutter kl.18:05:00"),
+                       ("Slutter 2099-07-06 18:00:00", "Slutter 2099-07-06 19:00:00"),
+                       ("Slutter 6. juli 18:00:00", "Slutter 6. juli 19:00:00"),
                        ("Garanti 12 timer", "Garanti 24 timer")):
         assert _normalize_for_hash(one) != _normalize_for_hash(other), f"a real change was hidden: {one}"
 
@@ -710,6 +716,23 @@ def test_words_in_the_menu_do_not_decide_the_category():
     assert row["image_url"] == "https://menu.test/billeder/1.jpg", row["image_url"]
 
 
+def test_a_new_picture_is_noticed_without_paying_for_the_text_again():
+    from types import SimpleNamespace
+    from app import crawler, db, llm
+
+    calls = []
+    llm.extract_listing_fields = lambda text: calls.append(1) or {"title": "Opdigtet lampe", "current_bid": 100}
+    llm.estimate_value = lambda *a: None
+    site_id = db.upsert_site("Picture test", "https://foto.test", "https://foto.test/", source="seed")
+    # The first address cannot be parsed. That must not lose the text that was paid for.
+    for address, stored in (("https://[broken/1.jpg", None), ("/1.jpg", "https://foto.test/1.jpg"),
+                            ("/2.jpg", "https://foto.test/2.jpg")):
+        crawler.get = lambda url: SimpleNamespace(text=f'<meta property="og:image" content="{address}"><h1>Lampe</h1>')
+        crawler._process_item_page(site_id, "https://foto.test/lot", "Test")
+        assert db.get_item_by_url("https://foto.test/lot")["image_url"] == stored
+    assert len(calls) == 1, f"the same text was paid for {len(calls)} times"
+
+
 def test_a_lot_has_one_address_wherever_it_is_found():
     """Found on the front page and under a heading in the search results, the same
     lot must get the same address, or it is read, valued and announced twice."""
@@ -720,6 +743,7 @@ def test_a_lot_has_one_address_wherever_it_is_found():
     front = [url for url, _ in fetch.same_domain_links(html, "https://example.test")]
     search = [url for url, _ in crawler._links_after_heading(html, "https://example.test", "Aktive auktioner", 60)]
     assert front == search == ["https://example.test/lot/42?id=7"], (front, search)
+    assert fetch.clean_url("https://example.test/lot?id=7&variant=") == "https://example.test/lot?id=7&variant="
 
 
 def test_search_active_section_heading_excludes_closed_auctions():
@@ -852,6 +876,7 @@ if __name__ == "__main__":
     r.step("extract_once skips re-extraction for known items", test_extract_once_skips_reextraction_for_known_items)
     r.step("links_after_heading stops at next heading", test_links_after_heading_stops_at_next_heading)
     r.step("a lot has one address wherever it is found", test_a_lot_has_one_address_wherever_it_is_found)
+    r.step("a new picture is noticed for free", test_a_new_picture_is_noticed_without_paying_for_the_text_again)
     r.step("words in the menu do not decide the category", test_words_in_the_menu_do_not_decide_the_category)
     r.step("search_active_section_heading excludes closed auctions", test_search_active_section_heading_excludes_closed_auctions)
     r.finish()

@@ -104,7 +104,8 @@ def clean_url(url: str) -> str:
     """The address without its fragment and known noise (see _NOISE_QUERY_PARAMS).
     Other query params are kept - a site could use one to tell real lots apart."""
     parsed = urlparse(url)
-    kept_params = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in _NOISE_QUERY_PARAMS]
+    params = parse_qsl(parsed.query, keep_blank_values=True)
+    kept_params = [(k, v) for k, v in params if k.lower() not in _NOISE_QUERY_PARAMS]
     return parsed._replace(query=urlencode(kept_params), fragment="").geturl()
 
 
@@ -112,8 +113,13 @@ def page_image(html: str, page: str) -> str | None:
     """The picture the page gives to link previews. It is in the HTML and not in
     the text, so the model never sees it."""
     tag = BeautifulSoup(html, "lxml").find("meta", property="og:image")
-    address = urljoin(page, tag.get("content") or "") if tag else None
-    return address if tag and tag.get("content") and is_http_url(address) else None
+    if tag is None or not tag.get("content"):
+        return None
+    try:
+        address = urljoin(page, tag["content"])
+        return address if is_http_url(address) else None
+    except ValueError:  # e.g. "https://[broken": no reason to lose the rest of the page
+        return None
 
 
 def same_domain_links(html: str, base_url: str, limit: int = 60, page: str | None = None) -> list[tuple[str, str]]:
