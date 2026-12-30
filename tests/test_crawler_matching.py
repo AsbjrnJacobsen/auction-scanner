@@ -78,6 +78,14 @@ def test_picture_link_does_not_hide_the_title_link():
     ]
 
 
+def test_lots_told_apart_by_ref_are_not_merged():
+    from app.fetch import same_domain_links
+
+    html = '<a href="/lot?ref=101">Vare A</a><a href="/lot?ref=102">Vare B</a>'
+    urls = [u for u, _ in same_domain_links(html, "https://example.test")]
+    assert urls == ["https://example.test/lot?ref=101", "https://example.test/lot?ref=102"], urls
+
+
 def test_unknown_query_param_is_not_stripped():
     """A code-review flagged that blanket-stripping every query string could
     silently merge real distinct lots on a (currently hypothetical) future
@@ -777,6 +785,7 @@ if __name__ == "__main__":
     r.step("query-string deduplication", test_query_string_deduplication)
     r.step("relative links start from the page they are on", test_relative_links_start_from_the_page_they_are_on)
     r.step("picture link does not hide the title link", test_picture_link_does_not_hide_the_title_link)
+    r.step("lots told apart by ref are not merged", test_lots_told_apart_by_ref_are_not_merged)
     r.step("unknown query param is not stripped", test_unknown_query_param_is_not_stripped)
     r.step("keyword add/delete", test_keyword_crud)
     r.step("keyword category dedup is case-insensitive", test_keyword_category_dedup_is_case_insensitive)

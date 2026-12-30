@@ -32,8 +32,8 @@ flowchart TD
 ```
 
 - **Two models.** A small one reads fields from a page, a larger one estimates the value. Both names are settings (`CLAUDE_EXTRACT_MODEL`, `CLAUDE_VALUE_MODEL`).
-- **Calls are logged** with their tokens. For the metered API, the dashboard also shows the estimated price.
-- **No model when it isn't needed.** For a site with a JSON API, the program reads the fields directly. Those items are listed without a valuation or a score.
+- **Answered calls are logged** with their tokens. For the metered API, the dashboard also shows the estimated price.
+- **No model when it isn't needed.** For a site with a JSON API, the program reads the fields directly. New items from there get no valuation and no score.
 - **Off by default.** `LLM_PROVIDER=off` stops all three kinds of model call: field extraction, valuation and the search for new auction houses. Valuation and discovery also need their own switch, and a site that discovery suggests is not visited until it has been added to `config.yaml`.
 
 ### The cost bug that survived its first fix
@@ -79,7 +79,7 @@ For `claude_code_cli` in Docker, set `INSTALL_CLAUDE_CLI=true` in `.env` and put
 python tests/run_all.py
 ```
 
-Result on 30 December 2026 (Windows, Python 3.12): 98 passed, 0 failed. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
+Result on 30 December 2026 (Windows, Python 3.12): 101 passed, 0 failed. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
 
 While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now puts replaced functions back after each test.
 
@@ -93,6 +93,7 @@ Not tested in this copy: real model calls, real auction sites, sending e-mail, a
 - A valuation that fails is tried again after 24 hours, or when the worker restarts. Each try can cost money.
 - An item without a closing time counts as closed when the crawler has not seen it for 7 days.
 - The dashboard loads pictures straight from the addresses found on the auction sites.
+- A metered call that times out is not in the log, but it may still be billed.
 - The metered API has no spending cap in the program. Set one in the Anthropic Console.
 - The cost estimate uses a price table in the code (`app/llm.py`). For a model that is not in the table, the tokens are counted as $0, with a warning in the log, and only its web searches get a price.
 - The program does not read robots.txt. That check is yours.

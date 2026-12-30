@@ -184,6 +184,44 @@ def test_bid_that_is_not_a_number_does_not_keep_the_old_score():
     assert (row["current_bid"], row["deal_score"]) == (None, None)
 
 
+def test_item_counts_as_seen_when_its_page_could_not_be_read():
+    """Seven days without being seen closes an item. The page was there, only the model was not."""
+    import contextlib
+
+    from app import crawler, db, llm
+
+    item_id, row = _item()
+    with contextlib.closing(db.get_conn()) as conn:
+        conn.execute("UPDATE items SET last_seen_at = '2020-01-01 00:00:00' WHERE id = ?", (item_id,))
+        conn.commit()
+    llm.extract_listing_fields = lambda text: None
+    crawler.get = lambda url: None
+    crawler._process_item_page(row()["site_id"], row()["url"], "Test")
+    assert row()["last_seen_at"].startswith("2020"), "a page that could not be fetched was not seen"
+    crawler.get = lambda url: SimpleNamespace(text="<h1>Vare</h1>")
+    crawler._process_item_page(row()["site_id"], row()["url"], "Test")
+    assert not row()["last_seen_at"].startswith("2020")
+
+
+def test_answer_that_is_not_json_is_paid_for_once():
+    from app import crawler, db, llm
+
+    calls = []
+    client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: calls.append(1)))
+    llm._require_client = lambda: client
+    llm._record_usage = lambda *a: None
+    llm._final_text = lambda response: "Beklager, det kan jeg ikke."
+    crawler.get = lambda url: SimpleNamespace(text="<h1>Opdigtet havebord</h1>")
+    site = db.upsert_site("Svar test", "https://svar.test", "https://svar.test/", source="seed")
+    provider, llm.LLM_PROVIDER = llm.LLM_PROVIDER, "anthropic_api"
+    try:
+        for _ in range(3):
+            crawler._process_item_page(site, "https://svar.test/lot/1", "Test")
+    finally:
+        llm.LLM_PROVIDER = provider
+    assert len(calls) == 1, f"{len(calls)} paid calls for the same text"
+
+
 def test_changed_premium_reaches_items_whose_page_is_the_same():
     from app import crawler, db
 
@@ -225,6 +263,8 @@ if __name__ == "__main__":
     r.step("valuation that is not a number is not stored", test_valuation_that_is_not_a_number_is_not_stored)
     r.step("valuation with unexpected text fields is paid for once", test_valuation_with_unexpected_text_fields_is_paid_for_once)
     r.step("bid that is not a number does not keep the old score", test_bid_that_is_not_a_number_does_not_keep_the_old_score)
+    r.step("item counts as seen when its page could not be read", test_item_counts_as_seen_when_its_page_could_not_be_read)
+    r.step("answer that is not JSON is paid for once", test_answer_that_is_not_json_is_paid_for_once)
     r.step("changed premium reaches unchanged items", test_changed_premium_reaches_items_whose_page_is_the_same)
     r.step("titleless page extracted once per content", test_titleless_page_is_extracted_once_per_content)
     r.finish()

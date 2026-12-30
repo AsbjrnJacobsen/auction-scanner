@@ -122,6 +122,7 @@ def test_only_http_links_are_stored_and_shown():
     site_id = db.upsert_site("Link test", "https://links.test", "https://links.test/")
     bad = ["javascript:alert(1)", "data:text/html,x", "//links.test/3", "/lot/4", None]
     items = [{"title": f"Zzzlink vare {n}", "url": url} for n, url in enumerate(bad + ["https://links.test/ok"])]
+    items = [None, "text", {"title": 5}, *items]  # a broken row must not stop the ones after it
     crawler.get = lambda url: SimpleNamespace(json=lambda: {"items": items, "pagination": {"total_pages": 1}})
     crawler.crawl_json_api({"id": site_id, "name": "Link test"}, {"url": "https://links.test/api?{page}{q}"})
     db.delete_keyword_category("LinkTest")

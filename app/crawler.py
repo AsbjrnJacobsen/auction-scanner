@@ -257,6 +257,8 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
     resp = get(url)
     if resp is None:
         return
+    if existing is not None:
+        db.touch_item_seen(existing["id"])  # it is still there, also if the model cannot read it below
     text = _extract_page_text(resp.text, url)
 
     # re-check relevance on the full item text (anchor text alone can mislead)
@@ -281,7 +283,6 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
         # "closing soon" depends on wall-clock time, not page content - neither
         # is safe to skip just because the page itself didn't change.
         item_id = existing["id"]
-        db.touch_item_seen(item_id)
     elif _titleless.get(url) == content_hash:
         if existing is None:
             return
@@ -624,18 +625,18 @@ def crawl_json_api(site, cfg: dict) -> None:
                 failed += 1
                 break
             for item in found:
-                # The API also searches descriptions and word parts; only a whole
-                # word in the title counts, like on the other sites.
-                if item.get("url") in seen or not pattern.search(item.get("title") or ""):
-                    continue
-                if not is_http_url(item.get("url")):
-                    log.warning("Skipped an API item without an http(s) address: %.200r", item.get("url"))
-                    continue
                 try:
+                    # The API also searches descriptions and word parts; only a whole
+                    # word in the title counts, like on the other sites.
+                    if item.get("url") in seen or not pattern.search(item.get("title") or ""):
+                        continue
+                    if not is_http_url(item.get("url")):
+                        log.warning("Skipped an API item without an http(s) address: %.200r", item.get("url"))
+                        continue
                     _store_json_api_item(site["id"], item, label)
                     seen.add(item["url"])
                 except Exception:
-                    log.exception("Failed storing API item %s", item.get("url"))
+                    log.exception("Failed reading API item %.200r", item)
             time.sleep(0.3)
             if page >= (data.get("pagination") or {}).get("total_pages", 1):
                 break

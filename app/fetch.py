@@ -20,7 +20,7 @@ _HEADERS = {"User-Agent": USER_AGENT}
 # stripping every query string: a site we don't know about yet could
 # legitimately use a query param (e.g. "?id=123") to distinguish real, distinct
 # lots, and blanket-stripping would silently merge those into one.
-_NOISE_QUERY_PARAMS = {"auctionstatus", "utm_source", "utm_medium", "utm_campaign", "fbclid", "gclid", "ref"}
+_NOISE_QUERY_PARAMS = {"auctionstatus", "utm_source", "utm_medium", "utm_campaign", "fbclid", "gclid"}
 
 
 def is_http_url(url: str | None) -> bool:

@@ -355,7 +355,9 @@ def extract_listing_fields(page_text: str) -> dict | None:
     """Cheap, no web search - parse visible page text into structured fields.
     The caller cuts the text to length (crawler._text_for_model), because the
     content hash must cover exactly what is sent.
-    Used every crawl cycle to refresh bid/time-left for already-known items."""
+    Used every crawl cycle to refresh bid/time-left for already-known items.
+    None means no answer, so it is tried again. {} means a paid answer without
+    usable fields, and the crawler does not pay for the same text again."""
     if is_off():
         return None
     if LLM_PROVIDER == "claude_code_cli":
@@ -368,7 +370,7 @@ def extract_listing_fields(page_text: str) -> dict | None:
         messages=[{"role": "user", "content": prompt}],
     )
     _record_usage("extract", CLAUDE_EXTRACT_MODEL, response)
-    return _extract_json_block(_final_text(response))
+    return _extract_json_block(_final_text(response)) or {}
 
 
 def estimate_value(title: str, description: str | None, category: str | None, quantity) -> dict | None:
