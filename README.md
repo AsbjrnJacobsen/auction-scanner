@@ -110,4 +110,4 @@ AI coding agents wrote most of the code. I set the requirements, chose between s
 
 ## License
 
-No license has been chosen yet.
+MIT, see [LICENSE](LICENSE).
