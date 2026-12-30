@@ -42,7 +42,7 @@ The program skips a page when its text is the same as last time. In August 2026,
 
 1. The page had a countdown in seconds, so the text was new on every visit. The fix was to remove countdowns before comparing.
 2. A scheduled check two full rounds later showed that the fix had not worked. The cost was still flat at about $0.50 per hour. The page also had "featured" and "newest" blocks that showed different items on every visit.
-3. Two of those blocks are now removed before comparing. A test against real pages showed that at least one more was still there, and it was not found. So an emergency brake was added: on that site, a known item is never read again. Its bid goes stale, but the cost stops.
+3. Two of those blocks are now removed before comparing. A test against real pages showed that at least one more was still there, and it was not found. So an emergency brake was added: on that site, a known item is never read again. That stops the repeated calls for known items, and the price is that their bids go stale.
 
 The lesson was to check the trend over several rounds before calling a fix done. The numbers come from the commit messages in the private repository, which has no measurement of the cost after step 3. The bug is now a test: `test_unchanged_page_is_not_paid_for_again`.
 
@@ -79,7 +79,7 @@ For `claude_code_cli` in Docker, set `INSTALL_CLAUDE_CLI=true` in `.env` and put
 python tests/run_all.py
 ```
 
-Result on 30 December 2026 (Python 3.12, Windows and Linux): 105 passed, 0 failed. GitHub Actions runs the tests and builds the demo database on both systems for every change. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
+Result on 30 December 2026 (Python 3.12, Windows and Linux): 109 passed, 0 failed. GitHub Actions runs the tests and builds the demo database on both systems for every change. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
 
 While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now puts replaced functions back after each test.
 
@@ -90,6 +90,7 @@ Not tested in this copy: real model calls, real auction sites, sending e-mail, a
 - **The valuations have not been checked against real sale prices.** Use them to sort the list, not to decide a bid.
 - `VALUATION_ENABLED=false` only stops valuation. Field extraction continues until `LLM_PROVIDER=off`.
 - With the model off, new matches on ordinary sites are written to the log but not read or stored. Items that are already stored are still fetched to see if they changed.
+- An item is valued once. If the number of units changes, the value follows. If only the description changes, the old value stays.
 - Closed items are not valued. A valuation that fails is tried again after 24 hours, or when the worker restarts. Each try can cost money.
 - An item without a closing time counts as closed when the crawler has not seen it for 7 days.
 - Pictures are off. With `SHOW_IMAGES=true`, your browser loads them from the addresses found on the auction pages, so their owners can see your IP address and when you look.

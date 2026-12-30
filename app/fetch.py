@@ -100,6 +100,22 @@ def page_url(resp, requested: str) -> str:
     return getattr(resp, "url", None) or requested
 
 
+def clean_url(url: str) -> str:
+    """The address without its fragment and known noise (see _NOISE_QUERY_PARAMS).
+    Other query params are kept - a site could use one to tell real lots apart."""
+    parsed = urlparse(url)
+    kept_params = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in _NOISE_QUERY_PARAMS]
+    return parsed._replace(query=urlencode(kept_params), fragment="").geturl()
+
+
+def page_image(html: str, page: str) -> str | None:
+    """The picture the page gives to link previews. It is in the HTML and not in
+    the text, so the model never sees it."""
+    tag = BeautifulSoup(html, "lxml").find("meta", property="og:image")
+    address = urljoin(page, tag.get("content") or "") if tag else None
+    return address if tag and tag.get("content") and is_http_url(address) else None
+
+
 def same_domain_links(html: str, base_url: str, limit: int = 60, page: str | None = None) -> list[tuple[str, str]]:
     """Harvest candidate detail-page (url, anchor_text) pairs from a listing
     page - same registrable domain only, deduped, in document order. Anchor
@@ -112,14 +128,9 @@ def same_domain_links(html: str, base_url: str, limit: int = 60, page: str | Non
     links: dict[str, str] = {}
     for a in soup.find_all("a", href=True):
         href = urljoin(page or base_url, a["href"])
-        parsed = urlparse(href)
-        if parsed.netloc != domain:
+        if urlparse(href).netloc != domain:
             continue
-        # Drop known-noisy query params (see _NOISE_QUERY_PARAMS) and the
-        # fragment, but keep any other query params - a site could legitimately
-        # use one to distinguish real, distinct lots.
-        kept_params = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in _NOISE_QUERY_PARAMS]
-        clean = parsed._replace(query=urlencode(kept_params), fragment="").geturl()
+        clean = clean_url(href)
         if clean.rstrip("/") == base_url.rstrip("/") or (clean not in links and len(links) >= limit):
             continue
         # Include title attr and any thumbnail's alt text - some listing pages

@@ -452,6 +452,16 @@ def test_normalize_for_hash_strips_live_countdowns():
     day_style_after = "Vurdering 3.000 kr. Bud 1.100 kr 7 d 6 t 47 m"
     assert _normalize_for_hash(day_style_before) == _normalize_for_hash(day_style_after)
 
+    for one, other in (("Slutter om 01:23:45", "Slutter om 01:23:44"),
+                       ("Tid tilbage: 2 dage 3 timer", "Tid tilbage: 2 dage 2 timer"),
+                       ("2 dage, 3 timer og 5 minutter", "2 dage, 3 timer og 4 minutter"),
+                       ("Slutter om 45 minutter", "Slutter om 15 minutter")):
+        assert _normalize_for_hash(one) == _normalize_for_hash(other), (one, other)
+    for one, other in (("Slutter 01-09-2099 18:00:00", "Slutter 01-09-2099 18:05:00"),
+                       ("Slutter kl. 18:00:00", "Slutter kl. 18:05:00"),
+                       ("Garanti 12 timer", "Garanti 24 timer")):
+        assert _normalize_for_hash(one) != _normalize_for_hash(other), f"a real change was hidden: {one}"
+
     # Real content must survive normalization unchanged when nothing volatile is present.
     real_content = "Flot Playstation 5 konsol sælges. Højeste bud 2.500 DKK."
     assert _normalize_for_hash(real_content) == real_content
@@ -677,6 +687,41 @@ def test_links_after_heading_stops_at_next_heading():
     assert hrefs == ["https://example.test/auktion/s/aktiv-vare-1", "https://example.test/auktion/s/aktiv-vare-2"]
 
 
+def test_words_in_the_menu_do_not_decide_the_category():
+    from types import SimpleNamespace
+    from app import crawler, db, llm
+
+    db.add_keyword_category("AA menu", ["menuord"])
+    db.add_keyword_category("Lot category", ["sneakerparti"])
+    crawler.get = lambda url: SimpleNamespace(text="""<nav>Menuord</nav><h1>Opdigtet sneakerparti</h1>
+        <meta property="og:image" content="/billeder/1.jpg">""")
+    llm.extract_listing_fields = lambda text: {"title": "Opdigtet sneakerparti", "current_bid": 100}
+    llm.estimate_value = lambda *a: None
+    site_id = db.upsert_site("Menu test", "https://menu.test", "https://menu.test/", source="seed")
+    try:
+        assert crawler.find_matching_label("Menuord") == "AA menu"
+        crawler._process_item_page(site_id, "https://menu.test/1", crawler.find_matching_label("Opdigtet sneakerparti"))
+    finally:
+        db.delete_keyword_category("AA menu")
+        db.delete_keyword_category("Lot category")
+    row = db.get_item_by_url("https://menu.test/1")
+    assert row["keyword_label"] == "Lot category", row["keyword_label"]
+    # The model only gets the text of the page, so the address of the picture comes from the HTML.
+    assert row["image_url"] == "https://menu.test/billeder/1.jpg", row["image_url"]
+
+
+def test_a_lot_has_one_address_wherever_it_is_found():
+    """Found on the front page and under a heading in the search results, the same
+    lot must get the same address, or it is read, valued and announced twice."""
+    from app import crawler, fetch
+
+    html = """<h2>Aktive auktioner</h2>
+    <a href="/lot/42?utm_source=front&id=7#foto">Opdigtet 3D-printer</a>"""
+    front = [url for url, _ in fetch.same_domain_links(html, "https://example.test")]
+    search = [url for url, _ in crawler._links_after_heading(html, "https://example.test", "Aktive auktioner", 60)]
+    assert front == search == ["https://example.test/lot/42?id=7"], (front, search)
+
+
 def test_search_active_section_heading_excludes_closed_auctions():
     """Integration-level version of the above through crawl_site_search:
     only the item under "Aktive auktioner" must reach _process_item_page."""
@@ -806,5 +851,7 @@ if __name__ == "__main__":
     r.step("only text the model gets can cost a call", test_only_text_the_model_gets_can_cost_a_call)
     r.step("extract_once skips re-extraction for known items", test_extract_once_skips_reextraction_for_known_items)
     r.step("links_after_heading stops at next heading", test_links_after_heading_stops_at_next_heading)
+    r.step("a lot has one address wherever it is found", test_a_lot_has_one_address_wherever_it_is_found)
+    r.step("words in the menu do not decide the category", test_words_in_the_menu_do_not_decide_the_category)
     r.step("search_active_section_heading excludes closed auctions", test_search_active_section_heading_excludes_closed_auctions)
     r.finish()

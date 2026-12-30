@@ -139,6 +139,52 @@ def test_titleless_extraction_is_skipped_and_never_clobbers():
     assert db.get_item_by_url("https://titleless.test/known-item")["current_bid"] == 150.0
 
 
+def test_a_smaller_lot_does_not_keep_the_value_of_the_big_one():
+    """The auction house corrects a lot from 12 chairs to 1. The value was
+    estimated for 12, and must not be compared with the bid on one chair."""
+    from types import SimpleNamespace
+    from app import db, crawler, llm
+
+    calls = []
+    llm.estimate_value = lambda *a: calls.append(a) or {"estimated_unit_value_dkk": 200, "estimated_total_value_dkk": 1800}
+    site_id = db.upsert_site("Quantity test", "https://antal.test", "https://antal.test/", source="seed")
+
+    def visit(text, quantity, bid=100):
+        crawler.get = lambda url: SimpleNamespace(text=f"<h1>{text}</h1>")
+        llm.extract_listing_fields = lambda text: {"title": "Opdigtede stole", "current_bid": bid, "quantity": quantity}
+        crawler._process_item_page(site_id, "https://antal.test/1", "Test")
+        row = db.get_item_by_url("https://antal.test/1")
+        return row["estimated_total_value"], row["deal_score"]
+
+    assert visit("12 stole", 12) == (1800, 1800 / 120)
+    assert visit("12 stole, nyt bud", 12, bid=200) == (1800, 1800 / 240)
+    assert visit("1 stol", 1) == (150, 150 / 120)  # 1800 / 12
+    assert visit("12 stole igen", 12) == (1800, 1800 / 120)
+    assert len(calls) == 1, "a corrected quantity must not cost a new valuation"
+
+
+def test_a_date_without_a_year_does_not_come_back_next_year():
+    """"6. juli 18:00" means the nearest July. Read again half a year later, that
+    is the next one, and a closed auction would open again on the dashboard."""
+    from types import SimpleNamespace
+    from app import db, crawler, llm
+
+    site_id = db.upsert_site("Year test", "https://aar.test", "https://aar.test/", source="seed")
+    llm.estimate_value = lambda *a: None
+    crawler.get = lambda url: SimpleNamespace(text=f"<h1>{url}</h1>")
+    want = crawler._parse_closing_at("6. juli kl. 18:00")
+    for number, (answer, stored) in enumerate((
+        ("6. juli kl. 18:00", want.isoformat()),
+        ("2099-01-01T12:00:00", "2099-01-01T12:00:00"),
+        ("snart", "snart"),
+        (None, None),
+    )):
+        url = f"https://aar.test/{number}"
+        llm.extract_listing_fields = lambda text: {"title": "Opdigtet vare", "closing_at": answer}
+        crawler._process_item_page(site_id, url, "Test")
+        assert db.get_item_by_url(url)["closing_at"] == stored
+
+
 def test_process_item_page_direct():
     from types import SimpleNamespace
     from app import db, crawler, llm
@@ -471,6 +517,8 @@ if __name__ == "__main__":
     r.step("titleless extraction skipped and never clobbers", test_titleless_extraction_is_skipped_and_never_clobbers)
     r.step("process item page: extract, value once, cache", test_process_item_page_direct)
     r.step("closing_at parsing", test_closing_at_parsing)
+    r.step("a smaller lot gets a smaller value", test_a_smaller_lot_does_not_keep_the_value_of_the_big_one)
+    r.step("a date without a year is stored with one", test_a_date_without_a_year_does_not_come_back_next_year)
     r.step("dashboard groups identical titles", test_dashboard_groups_identical_titles)
     r.step("dashboard never groups unrelated titleless items", test_dashboard_never_groups_unrelated_titleless_items)
     r.step("pictures are only loaded when asked for", test_pictures_are_only_loaded_when_asked_for)

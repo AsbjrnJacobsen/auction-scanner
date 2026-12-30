@@ -168,7 +168,6 @@ def _extract_via_claude_code(page_text: str) -> dict | None:
         "properties": {
             "title": {"type": "string"},
             "description": {"type": ["string", "null"]},
-            "image_url": {"type": ["string", "null"]},
             "currency": {"type": "string"},
             "current_bid": {"type": ["number", "null"]},
             "quantity": {"type": ["number", "null"]},
@@ -311,7 +310,6 @@ disse noegler:
 {
   "title": string,
   "description": string | null,
-  "image_url": string | null,
   "currency": string,            // fx "DKK"
   "current_bid": number | null,  // det aktuelle bud/pris som tal, ingen tusind-separatorer
   "quantity": number | null,     // antal enheder/styk hvis det er et lot, ellers 1
@@ -425,7 +423,7 @@ Svar UDELUKKENDE med et JSON-objekt (ingen anden tekst) med noeglen "sites", en 
   "listing_url": string,       // en URL der viser aktive/loebende auktioner, gerne base_url hvis usikker
   "note": string                // hvorfor du tror det er relevant
 }
-Hvis du ikke kan finde nye troeworthy emner, returner {"sites": []}.
+Hvis du ikke kan finde nye trovaerdige emner, returner {"sites": []}.
 """
 
 

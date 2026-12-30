@@ -19,7 +19,7 @@ from app.config import (
     SITE_OPTIONS,
     VALUATION_ENABLED,
 )
-from app.fetch import get, is_http_url, page_url, same_domain_links, visible_text
+from app.fetch import clean_url, get, is_http_url, page_image, page_url, same_domain_links, visible_text
 from app.matching import find_matching_label, invalidate_cache
 
 log = logging.getLogger("crawler")
@@ -107,6 +107,19 @@ def _parse_closing_at(raw: str | None) -> datetime | None:
         return None
 
 
+def _with_year(raw: str | None) -> str | None:
+    """"6. juli kl. 18:00" is the nearest July on the day it is read. Stored like
+    that, it would mean the next one half a year later, and the item would open again."""
+    closing_at = _parse_closing_at(raw)
+    if closing_at is None:
+        return raw
+    try:
+        datetime.fromisoformat(raw)
+        return raw
+    except ValueError:
+        return closing_at.isoformat()
+
+
 def _compute_deal_score(total_value, current_bid, currency: str | None = None) -> float | None:
     if not total_value or not current_bid or current_bid <= 0:
         return None
@@ -151,13 +164,12 @@ def _checked_fields(fields: dict) -> dict:
     return {
         "title": _as_text(fields["title"]),
         "description": _as_text(fields.get("description")),
-        "image_url": _as_text(fields.get("image_url")),
         "currency": _as_text(fields.get("currency")) or "DKK",
         "current_bid": _finite_number(fields.get("current_bid")),
         "quantity": int(quantity) if quantity and quantity >= 1 else 1,
         "category": _as_text(fields.get("category")),
         "location": _as_text(fields.get("location")),
-        "closing_at": _as_text(fields.get("closing_at")),
+        "closing_at": _with_year(_as_text(fields.get("closing_at"))),
         "reserve_met": reserve_met if isinstance(reserve_met, bool) else None,
     }
 
@@ -205,7 +217,16 @@ def _maybe_notify(item_id: int, item_row) -> None:
             db.mark_notified(item_id, "closing_soon")
 
 
-_COUNTDOWN_RE = re.compile(r"\b\d+\s*[dtms]\b(?:\s+\d+\s*[dtms]\b){1,3}", re.IGNORECASE)
+_TIME_PART = r"\d+\s*(?:dage?|timer?|minut(?:ter)?|min|sekund(?:er)?|sek|[dtms])\b"
+# "6 t 16 m 43 s", "2 dage, 3 timer og 5 minutter", "om 45 minutter" and "01:23:45".
+# One part alone needs "om" (in), or a warranty of "12 timer" would be one. A clock
+# time with seconds after a date or "kl." is a closing time, which must be noticed.
+_COUNTDOWN_RE = re.compile(
+    rf"\b{_TIME_PART}(?:(?:\s*,|\s+og)?\s+{_TIME_PART}){{1,3}}"
+    rf"|(?<=\bom ){_TIME_PART}"
+    r"|(?<!\d{4} )(?<!\d{4}T)(?<!\bkl )(?<!\bkl\. )\b\d{1,3}:[0-5]\d:[0-5]\d\b",
+    re.IGNORECASE,
+)
 
 
 def _normalize_for_hash(text: str) -> str:
@@ -275,11 +296,6 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
         db.touch_item_seen(existing["id"])  # it is still there, also if the model cannot read it below
     text = _extract_page_text(resp.text, url)
 
-    # re-check relevance on the full item text (anchor text alone can mislead)
-    label = find_matching_label(text) or keyword_label
-    if label is None:
-        return
-
     model_text = _text_for_model(text)
     content_hash = hashlib.sha256(_normalize_for_hash(model_text).encode("utf-8")).hexdigest()
     # extract_once is an emergency brake for a site where not every rotating
@@ -314,8 +330,9 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
             log.warning("Extraction found no title, nothing stored: %s", url)
             _titleless[url] = content_hash
             return
-        item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, label)
-        db.update_item_fields(item_id, {**_checked_fields(fields), "content_hash": content_hash})
+        item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, keyword_label)
+        image_url = page_image(resp.text, page_url(resp, url))
+        db.update_item_fields(item_id, {**_checked_fields(fields), "image_url": image_url, "content_hash": content_hash})
 
     # Read back the current row rather than reusing `fields`: on the
     # content_unchanged path there is no fresh `fields` dict at all, and
@@ -360,8 +377,12 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
         # bid may have moved since last crawl - recompute deal score from cached valuation.
         # Skipped when content is unchanged: the bid can't have moved, so the
         # existing deal_score is still correct.
-        score = _compute_deal_score(current["estimated_total_value"], current["current_bid"], current["currency"])
-        db.update_item_fields(item_id, {"deal_score": score})
+        total_v = current["estimated_total_value"]
+        if existing["quantity"] and current["quantity"]:
+            # 12 chairs corrected to 1 are worth a twelfth. A new valuation would cost money.
+            total_v *= current["quantity"] / existing["quantity"]
+        score = _compute_deal_score(total_v, current["current_bid"], current["currency"])
+        db.update_item_fields(item_id, {"estimated_total_value": total_v, "deal_score": score})
     # else: valuation disabled and this item has never been valued - nothing to
     # compute yet, deal_score stays NULL until VALUATION_ENABLED is turned back on.
 
@@ -430,7 +451,7 @@ def _links_after_heading(
         text_parts = [node.get_text(separator=" ", strip=True), node.get("title", "")]
         text_parts += [img.get("alt", "") for img in node.find_all("img")]
         anchor_text = " ".join(p for p in text_parts if p)
-        results.append((full_href, anchor_text))
+        results.append((clean_url(full_href), anchor_text))
     return results
 
 
