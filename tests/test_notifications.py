@@ -162,6 +162,43 @@ def test_valuation_with_unexpected_text_fields_is_paid_for_once():
         assert db.get_item_by_url(url)["estimated_total_value"] == 1200.0, extra
 
 
+def test_bid_that_is_not_a_number_does_not_keep_the_old_score():
+    from app import crawler, db, llm
+
+    page = {"bid": 100}
+    crawler.get = lambda url: SimpleNamespace(text=f"<h1>Opdigtet havebord</h1><p>Bud {page['bid']}</p>")
+    llm.extract_listing_fields = lambda text: {"title": "Opdigtet havebord", "current_bid": page["bid"], "currency": "DKK",
+                                               "quantity": "to", "location": ["Byen", "Havnen"], "reserve_met": "ja"}
+    llm.estimate_value = lambda *a, **kw: {"estimated_total_value_dkk": 1000}
+    site = db.upsert_site("Bud test", "https://bid.test", "https://bid.test/", source="seed")
+    url = "https://bid.test/lot/1"
+
+    crawler._process_item_page(site, url, "Test")
+    row = db.get_item_by_url(url)
+    assert (row["current_bid"], row["quantity"], row["location"], row["reserve_met"]) == (100, 1, "Byen, Havnen", None)
+    assert abs(row["deal_score"] - 1000 / 120) < 1e-9  # 100 kr. + 20 % buyer's premium
+
+    page["bid"] = "unknown"
+    crawler._process_item_page(site, url, "Test")
+    row = db.get_item_by_url(url)
+    assert (row["current_bid"], row["deal_score"]) == (None, None)
+
+
+def test_changed_premium_reaches_items_whose_page_is_the_same():
+    from app import crawler, db
+
+    item_id, row = _item()  # bid 100, value 1000, stored score 8.0
+    seen = row()["last_seen_at"]
+    before = crawler.BUYER_PREMIUM_PERCENT
+    crawler.BUYER_PREMIUM_PERCENT = 60
+    try:
+        crawler.refresh_deal_scores()
+    finally:
+        crawler.BUYER_PREMIUM_PERCENT = before
+    assert row()["deal_score"] == 1000 / 160
+    assert row()["last_seen_at"] == seen
+
+
 def test_titleless_page_is_extracted_once_per_content():
     from app import crawler, db, llm
     db.init_db()
@@ -187,5 +224,7 @@ if __name__ == "__main__":
     r.step("valuation that raises is paused too", test_valuation_that_raises_is_paused_too)
     r.step("valuation that is not a number is not stored", test_valuation_that_is_not_a_number_is_not_stored)
     r.step("valuation with unexpected text fields is paid for once", test_valuation_with_unexpected_text_fields_is_paid_for_once)
+    r.step("bid that is not a number does not keep the old score", test_bid_that_is_not_a_number_does_not_keep_the_old_score)
+    r.step("changed premium reaches unchanged items", test_changed_premium_reaches_items_whose_page_is_the_same)
     r.step("titleless page extracted once per content", test_titleless_page_is_extracted_once_per_content)
     r.finish()

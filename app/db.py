@@ -125,6 +125,10 @@ def _migrate(conn: sqlite3.Connection):
         "WHERE typeof(estimated_total_value) IN ('text', 'blob') OR abs(estimated_total_value) = 9e999 "
         "OR typeof(deal_score) IN ('text', 'blob') OR abs(deal_score) = 9e999"
     )
+    conn.execute(
+        "UPDATE items SET current_bid = NULL, deal_score = NULL "
+        "WHERE typeof(current_bid) IN ('text', 'blob') OR abs(current_bid) = 9e999"
+    )
 
 
 def init_db():
@@ -312,6 +316,18 @@ def set_valuation(item_id: int, unit_value, total_value, confidence, reasoning, 
             "deal_score = ?, valued_at = datetime('now') WHERE id = ?",
             (unit_value, total_value, confidence, reasoning, sources, deal_score, item_id),
         )
+        conn.commit()
+
+
+def list_valued_items() -> list[sqlite3.Row]:
+    with contextlib.closing(get_conn()) as conn:
+        return conn.execute("SELECT * FROM items WHERE estimated_total_value IS NOT NULL").fetchall()
+
+
+def set_deal_score(item_id: int, deal_score: float | None):
+    """Unlike update_item_fields, this does not mark the item as seen."""
+    with contextlib.closing(get_conn()) as conn:
+        conn.execute("UPDATE items SET deal_score = ? WHERE id = ?", (deal_score, item_id))
         conn.commit()
 
 

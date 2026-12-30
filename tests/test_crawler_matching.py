@@ -47,6 +47,37 @@ def test_query_string_deduplication():
     assert "https://example.test/auktioner/anden-vare-bar" in urls
 
 
+def test_relative_links_start_from_the_page_they_are_on():
+    """"lot/42" on /auctions/current/ was read as /lot/42, so the lot was never found."""
+    from app import crawler, fetch
+
+    html = '<h2>Aktive auktioner</h2><a href="lot/42">Opdigtet havebord i eg</a><a href="/lot/7">Opdigtet stol i eg</a>'
+    page = "https://example.test/auctions/current/"
+    expected = ["https://example.test/auctions/current/lot/42", "https://example.test/lot/7"]
+    assert [u for u, _ in fetch.same_domain_links(html, "https://example.test", page=page)] == expected
+    assert [u for u, _ in crawler._links_after_heading(html, "https://example.test", "Aktive auktioner", 60, page=page)] == expected
+
+    # A redirect decides where the links start from.
+    fetched = []
+    crawler.get = lambda url: fetched.append(url) or SimpleNamespace(text=html, url=page)
+    crawler.find_matching_label = lambda text: "Test"
+    crawler._process_item_page = lambda site_id, url, label: fetched.append(url)
+    crawler.db.mark_site_crawled = lambda *a, **kw: None
+    crawler.crawl_site({"id": 1, "name": "x", "base_url": "https://example.test", "listing_url": "https://example.test/auctions"})
+    assert fetched == ["https://example.test/auctions", *expected]
+
+
+def test_picture_link_does_not_hide_the_title_link():
+    """The first link to a lot is often a picture without text. It used to win,
+    and the title in the second link was never matched."""
+    from app.fetch import same_domain_links
+
+    html = '<a href="/lot/1"><img src="x.jpg"></a><a href="/lot/2">Vare B</a><a href="/lot/1">Opdigtet havebord i eg</a>'
+    assert same_domain_links(html, "https://example.test", limit=2) == [
+        ("https://example.test/lot/1", "Opdigtet havebord i eg"), ("https://example.test/lot/2", "Vare B"),
+    ]
+
+
 def test_unknown_query_param_is_not_stripped():
     """A code-review flagged that blanket-stripping every query string could
     silently merge real distinct lots on a (currently hypothetical) future
@@ -744,6 +775,8 @@ if __name__ == "__main__":
     r.step("JSON API never uses the LLM", test_json_api_never_uses_the_llm)
     r.step("word-boundary matching (incl. sko/disko)", test_word_boundary_matching)
     r.step("query-string deduplication", test_query_string_deduplication)
+    r.step("relative links start from the page they are on", test_relative_links_start_from_the_page_they_are_on)
+    r.step("picture link does not hide the title link", test_picture_link_does_not_hide_the_title_link)
     r.step("unknown query param is not stripped", test_unknown_query_param_is_not_stripped)
     r.step("keyword add/delete", test_keyword_crud)
     r.step("keyword category dedup is case-insensitive", test_keyword_category_dedup_is_case_insensitive)

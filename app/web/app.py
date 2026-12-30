@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -32,6 +32,9 @@ db.init_db()
 db.seed_keywords_from_yaml_if_empty(WATCH_KEYWORDS)
 
 
+UNSEEN_DAYS = 7
+
+
 def _prepare(item: dict) -> dict:
     """closing_at is free-form (ISO or Danish free text) and the `status`
     column is never actually transitioned away from 'active' by the crawler -
@@ -39,7 +42,13 @@ def _prepare(item: dict) -> dict:
     lenient parser. The browser gets the time in UTC, because it would read a
     time without a zone as the viewer's local time."""
     closing_at = _parse_closing_at(item.get("closing_at"))
-    item["is_closed"] = closing_at is not None and closing_at <= datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    if closing_at is not None:
+        item["is_closed"] = closing_at <= now
+    else:
+        # Nothing says when it ends, so it counts as closed when the crawler no longer finds it.
+        last_seen = datetime.fromisoformat(item["last_seen_at"]).replace(tzinfo=timezone.utc)
+        item["is_closed"] = now - last_seen > timedelta(days=UNSEEN_DAYS)
     item["closing_utc"] = closing_at.astimezone(timezone.utc).isoformat() if closing_at else ""
     item["link"] = item["url"] if is_http_url(item["url"]) else None
     return item

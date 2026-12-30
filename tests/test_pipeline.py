@@ -366,6 +366,25 @@ def test_browser_gets_the_closing_time_in_utc():
     assert found == ["", "2099-01-01T15:04:00+00:00", "2099-07-01T14:04:00+00:00"], found
 
 
+def test_item_without_a_closing_time_closes_when_it_is_gone():
+    """Without a closing time, a lot that had left the site stayed among the open ones forever."""
+    import contextlib
+
+    from app import db
+    from app.web import app as web
+
+    site_id = db.upsert_site("Gone test", "https://gone.test", "https://gone.test/", source="seed")
+    for number, (days, closing_at) in enumerate(((1, None), (30, None), (30, "2099-01-01T12:00:00"))):
+        url = f"https://gone.test/{number}"
+        db.update_item_fields(db.insert_item(site_id, url, "Gone"), {"title": "Vare", "closing_at": closing_at})
+        with contextlib.closing(db.get_conn()) as conn:
+            conn.execute("UPDATE items SET last_seen_at = datetime('now', ?) WHERE url = ?", (f"-{days} days", url))
+            conn.commit()
+
+    closed = [web._prepare(dict(db.get_item_by_url(f"https://gone.test/{n}")))["is_closed"] for n in range(3)]
+    assert closed == [False, True, False], closed
+
+
 def test_empty_watch_list_survives_a_restart():
     from app import db
 
@@ -437,6 +456,7 @@ if __name__ == "__main__":
     r.step("site backoff", test_site_backoff)
     r.step("deal score currency guard", test_deal_score_currency_guard)
     r.step("browser gets the closing time in UTC", test_browser_gets_the_closing_time_in_utc)
+    r.step("item without a closing time closes when it is gone", test_item_without_a_closing_time_closes_when_it_is_gone)
     r.step("empty watch list survives a restart", test_empty_watch_list_survives_a_restart)
     r.step("dashboard survives old invalid valuations", test_dashboard_survives_old_invalid_valuations)
     r.step("CLI calls are shown as not tracked", test_cli_calls_are_shown_as_not_tracked)

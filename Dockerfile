@@ -2,8 +2,8 @@ FROM python:3.12-slim
 
 WORKDIR /srv
 
-# The `claude` CLI is only needed with LLM_PROVIDER=claude_code_cli:
-#   docker compose build --build-arg INSTALL_CLAUDE_CLI=true
+# The `claude` CLI is only needed with LLM_PROVIDER=claude_code_cli. Set
+# INSTALL_CLAUDE_CLI=true in .env, and Docker Compose passes it on.
 ARG INSTALL_CLAUDE_CLI=false
 RUN if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
         apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \

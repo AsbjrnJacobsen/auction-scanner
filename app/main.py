@@ -34,11 +34,13 @@ def run_forever():
     db.init_db()
     discovery.seed_known_sites(SEED_SITES)
     db.seed_keywords_from_yaml_if_empty(WATCH_KEYWORDS)
+    crawler.refresh_deal_scores()
 
     while True:
         cycle_start = time.monotonic()
 
-        if DISCOVERY_ENABLED and _due_for_discovery():
+        # Only the metered API can search. Without this, a run that did nothing put off the first real one by a week.
+        if DISCOVERY_ENABLED and LLM_PROVIDER == "anthropic_api" and _due_for_discovery():
             log.info("Running auction-house discovery...")
             try:
                 discovery.run_discovery()

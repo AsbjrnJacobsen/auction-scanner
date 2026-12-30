@@ -95,16 +95,23 @@ def visible_text(html: str, limit: int = 20000) -> str:
     return text[:limit]
 
 
-def same_domain_links(html: str, base_url: str, limit: int = 60) -> list[tuple[str, str]]:
+def page_url(resp, requested: str) -> str:
+    """The address relative links on the page start from: where a redirect ended."""
+    return getattr(resp, "url", None) or requested
+
+
+def same_domain_links(html: str, base_url: str, limit: int = 60, page: str | None = None) -> list[tuple[str, str]]:
     """Harvest candidate detail-page (url, anchor_text) pairs from a listing
     page - same registrable domain only, deduped, in document order. Anchor
-    text lets the caller keyword-prefilter without fetching every link."""
+    text lets the caller keyword-prefilter without fetching every link.
+
+    base_url is the site, and page the address of this page. "lot/42" on
+    /auctions/current/ means /auctions/current/lot/42, not /lot/42."""
     soup = BeautifulSoup(html, "lxml")
     domain = urlparse(base_url).netloc
-    seen = set()
-    links = []
+    links: dict[str, str] = {}
     for a in soup.find_all("a", href=True):
-        href = urljoin(base_url, a["href"])
+        href = urljoin(page or base_url, a["href"])
         parsed = urlparse(href)
         if parsed.netloc != domain:
             continue
@@ -113,9 +120,8 @@ def same_domain_links(html: str, base_url: str, limit: int = 60) -> list[tuple[s
         # use one to distinguish real, distinct lots.
         kept_params = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in _NOISE_QUERY_PARAMS]
         clean = parsed._replace(query=urlencode(kept_params), fragment="").geturl()
-        if clean in seen or clean.rstrip("/") == base_url.rstrip("/"):
+        if clean.rstrip("/") == base_url.rstrip("/") or (clean not in links and len(links) >= limit):
             continue
-        seen.add(clean)
         # Include title attr and any thumbnail's alt text - some listing pages
         # render the item title as an image (or only in a tooltip), so relying
         # on get_text() alone would miss those and (since there's no page-wide
@@ -123,7 +129,7 @@ def same_domain_links(html: str, base_url: str, limit: int = 60) -> list[tuple[s
         text_parts = [a.get_text(separator=" ", strip=True), a.get("title", "")]
         text_parts += [img.get("alt", "") for img in a.find_all("img")]
         anchor_text = " ".join(p for p in text_parts if p)
-        links.append((clean, anchor_text))
-        if len(links) >= limit:
-            break
-    return links
+        # A lot is often linked twice: a picture without text, and then the title.
+        known = links.get(clean, "")
+        links[clean] = known if anchor_text in known else f"{known} {anchor_text}".strip()
+    return list(links.items())

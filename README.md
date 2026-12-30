@@ -8,7 +8,7 @@ This is a cleaned copy of a private project. The list of real auction houses, my
 
 ## Problem
 
-Danish auction houses each have their own website, and checking them all by hand takes time. A language model can read any of those pages without a hand-written parser. But if it reads every page every half hour, you pay for the same answers again and again.
+Danish auction houses each have their own website, and checking them all by hand takes time. A language model can read their pages without a hand-written parser for each site. But if it reads every page every half hour, you pay for the same answers again and again.
 
 ## Solution
 
@@ -24,7 +24,7 @@ flowchart TD
     E --> F[(SQLite)]
     D --> F
     F --> G{Valued before?}
-    G -- no --> H[Larger model with web search<br/>estimates the value, once per item]
+    G -- no --> H[Larger model with web search<br/>estimates the value and keeps it]
     H --> F
     F --> I[Score = value / bid incl. buyer's premium]
     I --> J[Dashboard]
@@ -32,8 +32,8 @@ flowchart TD
 ```
 
 - **Two models.** A small one reads fields from a page, a larger one estimates the value. Both names are settings (`CLAUDE_EXTRACT_MODEL`, `CLAUDE_VALUE_MODEL`).
-- **Every call that gets an answer is logged** with its tokens. For the metered API, the dashboard also shows the estimated price.
-- **No model when it isn't needed.** For a site with a JSON API, the program reads the fields directly.
+- **Calls are logged** with their tokens. For the metered API, the dashboard also shows the estimated price.
+- **No model when it isn't needed.** For a site with a JSON API, the program reads the fields directly. Those items are listed without a valuation or a score.
 - **Off by default.** `LLM_PROVIDER=off` stops all three kinds of model call: field extraction, valuation and the search for new auction houses. Valuation and discovery also need their own switch, and a site that discovery suggests is not visited until it has been added to `config.yaml`.
 
 ### The cost bug that survived its first fix
@@ -71,7 +71,7 @@ To use it for real:
 2. Copy `.env.example` to `.env` and choose an `LLM_PROVIDER`. `anthropic_api` costs money per call.
 3. Start the worker with `python -m app.main` and the dashboard with `uvicorn app.web.app:app`, or start both with `docker compose up --build` (needs Docker Compose 2.24.0 or later).
 
-For `claude_code_cli` in Docker, build with `docker compose build --build-arg INSTALL_CLAUDE_CLI=true` and put `CLAUDE_CODE_OAUTH_TOKEN` in `.env.claude-code`.
+For `claude_code_cli` in Docker, set `INSTALL_CLAUDE_CLI=true` in `.env` and put `CLAUDE_CODE_OAUTH_TOKEN` in `.env.claude-code` before you start it.
 
 ## How it is tested
 
@@ -79,9 +79,9 @@ For `claude_code_cli` in Docker, build with `docker compose build --build-arg IN
 python tests/run_all.py
 ```
 
-Result on 29 December 2026 (Windows, Python 3.12): 93 passed, 0 failed. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
+Result on 30 December 2026 (Windows, Python 3.12): 98 passed, 0 failed. The tests use made-up pages, and every model call is replaced by a stub. They cover matching, change detection, cost arithmetic, call limits, alerts, date handling, untrusted links and the dashboard. They also check that nothing is called with the default settings, even when an API key is present.
 
-While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now restores everything between tests.
+While preparing this copy, one old test turned out to pass without running the code it was meant to check, because an earlier test had replaced that function. The test runner now puts replaced functions back after each test.
 
 Not tested in this copy: real model calls, real auction sites, sending e-mail, and building the Docker image.
 
@@ -89,9 +89,12 @@ Not tested in this copy: real model calls, real auction sites, sending e-mail, a
 
 - **The valuations have not been checked against real sale prices.** Use them to sort the list, not to decide a bid.
 - `VALUATION_ENABLED=false` only stops valuation. Field extraction continues until `LLM_PROVIDER=off`.
-- With the model off, matches on ordinary sites are written to the log but not read or stored.
+- With the model off, new matches on ordinary sites are written to the log but not read or stored. Items that are already stored are still fetched to see if they changed.
+- A valuation that fails is tried again after 24 hours, or when the worker restarts. Each try can cost money.
+- An item without a closing time counts as closed when the crawler has not seen it for 7 days.
+- The dashboard loads pictures straight from the addresses found on the auction sites.
 - The metered API has no spending cap in the program. Set one in the Anthropic Console.
-- The cost estimate uses a price table in the code (`app/llm.py`). A model that is not in the table is counted as $0, with a warning in the log.
+- The cost estimate uses a price table in the code (`app/llm.py`). For a model that is not in the table, the tokens are counted as $0, with a warning in the log, and only its web searches get a price.
 - The program does not read robots.txt. That check is yours.
 - Pages that need JavaScript or a login are not read.
 - Keywords match whole words only. "stol" (chair) does not find "stole" or "kontorstol".

@@ -6,7 +6,10 @@ x-logging: &default-logging
     max-file: "3"
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      INSTALL_CLAUDE_CLI: ${INSTALL_CLAUDE_CLI:-false}  # from .env, so every build gets the same answer
   env_file:
     - path: .env
       required: false

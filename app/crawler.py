@@ -19,7 +19,7 @@ from app.config import (
     SITE_OPTIONS,
     VALUATION_ENABLED,
 )
-from app.fetch import get, is_http_url, visible_text, same_domain_links
+from app.fetch import get, is_http_url, page_url, same_domain_links, visible_text
 from app.matching import find_matching_label, invalidate_cache
 
 log = logging.getLogger("crawler")
@@ -112,7 +112,7 @@ def _compute_deal_score(total_value, current_bid, currency: str | None = None) -
 
 
 def _finite_number(value) -> float | None:
-    """The model's answer can be "unknown" or Infinity instead of an amount."""
+    """The model's answer can be "unknown" or Infinity instead of a number."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -130,6 +130,35 @@ def _as_text(value) -> str | None:
     if isinstance(value, list):
         return ", ".join(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in value)
     return json.dumps(value, ensure_ascii=False)
+
+
+def _checked_fields(fields: dict) -> dict:
+    """What the model answered, in the types the database and the score need. A
+    bid of "unknown" used to be stored as text. The score then failed, so the old
+    one stayed, and the stored hash kept the page from being read again."""
+    quantity = _finite_number(fields.get("quantity"))
+    reserve_met = fields.get("reserve_met")
+    return {
+        "title": _as_text(fields["title"]),
+        "description": _as_text(fields.get("description")),
+        "image_url": _as_text(fields.get("image_url")),
+        "currency": _as_text(fields.get("currency")) or "DKK",
+        "current_bid": _finite_number(fields.get("current_bid")),
+        "quantity": int(quantity) if quantity and quantity >= 1 else 1,
+        "category": _as_text(fields.get("category")),
+        "location": _as_text(fields.get("location")),
+        "closing_at": _as_text(fields.get("closing_at")),
+        "reserve_met": reserve_met if isinstance(reserve_met, bool) else None,
+    }
+
+
+def refresh_deal_scores() -> None:
+    """Run when the worker starts: BUYER_PREMIUM_PERCENT may have changed, and an
+    unchanged page never gets its score calculated again."""
+    for item in db.list_valued_items():
+        score = _compute_deal_score(item["estimated_total_value"], item["current_bid"], item["currency"])
+        if score != item["deal_score"]:
+            db.set_deal_score(item["id"], score)
 
 
 def _row_to_dict(row) -> dict:
@@ -275,19 +304,7 @@ def _process_item_page(site_id: int, url: str, keyword_label: str) -> None:
             item_id = existing["id"]
         else:
             item_id = existing["id"] if existing is not None else db.insert_item(site_id, url, label)
-            db.update_item_fields(item_id, {
-                "title": fields["title"],
-                "description": fields.get("description"),
-                "image_url": fields.get("image_url"),
-                "currency": fields.get("currency") or "DKK",
-                "current_bid": fields.get("current_bid"),
-                "quantity": fields.get("quantity") or 1,
-                "category": fields.get("category"),
-                "location": fields.get("location"),
-                "closing_at": fields.get("closing_at"),
-                "reserve_met": fields.get("reserve_met"),
-                "content_hash": content_hash,
-            })
+            db.update_item_fields(item_id, {**_checked_fields(fields), "content_hash": content_hash})
 
     # Read back the current row rather than reusing `fields`: on the
     # content_unchanged path there is no fresh `fields` dict at all, and
@@ -346,7 +363,9 @@ def crawl_site(site) -> None:
         db.mark_site_crawled(site["id"], error="listing page unreachable")
         return
 
-    candidates = same_domain_links(resp.text, site["base_url"], limit=MAX_LISTING_LINKS_PER_SITE)
+    candidates = same_domain_links(
+        resp.text, site["base_url"], limit=MAX_LISTING_LINKS_PER_SITE, page=page_url(resp, site["listing_url"])
+    )
 
     matched = 0
     for href, anchor_text in candidates:
@@ -368,7 +387,9 @@ def crawl_site(site) -> None:
     db.mark_site_crawled(site["id"])
 
 
-def _links_after_heading(html: str, base_url: str, heading_text: str, limit: int) -> list[tuple[str, str]]:
+def _links_after_heading(
+    html: str, base_url: str, heading_text: str, limit: int, page: str | None = None
+) -> list[tuple[str, str]]:
     """Harvest same-domain <a href> links that appear strictly between a named
     heading (e.g. "Aktive auktioner") and the next same-level heading -
     document-order based, since the "closed/historical" section that follows
@@ -390,7 +411,7 @@ def _links_after_heading(html: str, base_url: str, heading_text: str, limit: int
         href = node.get("href")
         if not href:
             continue
-        full_href = urljoin(base_url, href)
+        full_href = urljoin(page or base_url, href)
         if urlparse(full_href).netloc != domain:
             continue
         text_parts = [node.get_text(separator=" ", strip=True), node.get("title", "")]
@@ -428,10 +449,13 @@ def crawl_site_search(site) -> None:
             # nothing distinguished "Aktive auktioner" from "Afsluttede
             # auktioner". Scope harvesting to only the named section.
             candidates = _links_after_heading(
-                resp.text, site["base_url"], site["search_active_section_heading"], MAX_SEARCH_RESULT_LINKS_PER_SITE
+                resp.text, site["base_url"], site["search_active_section_heading"], MAX_SEARCH_RESULT_LINKS_PER_SITE,
+                page=page_url(resp, search_url),
             )
         else:
-            candidates = same_domain_links(resp.text, site["base_url"], limit=MAX_SEARCH_RESULT_LINKS_PER_SITE)
+            candidates = same_domain_links(
+                resp.text, site["base_url"], limit=MAX_SEARCH_RESULT_LINKS_PER_SITE, page=page_url(resp, search_url)
+            )
 
         if site["search_expand_sessions"]:
             # Search results here are auction-SESSION pages ("Online Auction -
@@ -496,7 +520,9 @@ def _crawl_session_for_lots(site, session_url: str) -> int:
     if resp is None:
         return 0
 
-    candidates = same_domain_links(resp.text, site["base_url"], limit=MAX_SEARCH_RESULT_LINKS_PER_SITE)
+    candidates = same_domain_links(
+        resp.text, site["base_url"], limit=MAX_SEARCH_RESULT_LINKS_PER_SITE, page=page_url(resp, session_url)
+    )
     matched = 0
     for href, anchor_text in candidates:
         label = find_matching_label(anchor_text)
@@ -525,7 +551,7 @@ def crawl_catalogs(site, cfg: dict) -> None:
     soup = BeautifulSoup(resp.text, "lxml")
     catalog_urls = set()
     for a in soup.find_all("a", href=True):
-        href = urljoin(site["base_url"], a["href"])
+        href = urljoin(page_url(resp, site["listing_url"]), a["href"])
         if urlparse(href).netloc == domain and link_re.search(urlparse(href).path):
             catalog_urls.add(href)
 
@@ -547,7 +573,7 @@ def crawl_catalogs(site, cfg: dict) -> None:
             label = find_matching_label(full_text)
             if label is None:
                 continue
-            product_url = urljoin(site["base_url"], link_el["href"])
+            product_url = urljoin(page_url(catalog_resp, catalog_url), link_el["href"])
             if urlparse(product_url).netloc != domain:
                 continue
             matched += 1
@@ -566,7 +592,8 @@ JSON_API_MAX_PAGES = 3
 
 def crawl_json_api(site, cfg: dict) -> None:
     """For sites (config.yaml: json_api) with a JSON search API. It has every
-    field we store, so nothing here goes through the LLM. Expected answer:
+    field we store, so nothing here goes through the LLM. That includes valuation:
+    these items are listed without an estimate or a score. Expected answer:
 
         {"items": [{"title": str, "url": str, "currency": str, "location": str,
                     "description": html, "condition": html, "reserve_met": bool,
@@ -620,7 +647,7 @@ def crawl_json_api(site, cfg: dict) -> None:
 
 
 def _store_json_api_item(site_id: int, item: dict, label: str) -> None:
-    bids = [b["amount"] for b in item.get("bids") or []]
+    bids = [amount for b in item.get("bids") or [] if (amount := _finite_number(b.get("amount"))) is not None]
     images = item.get("images") or []
     text = " ".join(filter(None, (item.get("description"), item.get("condition"))))
     ends_at = item.get("ends_at")
@@ -636,6 +663,8 @@ def _store_json_api_item(site_id: int, item: dict, label: str) -> None:
         "reserve_met": item.get("reserve_met"),
     }
     existing = db.get_item_by_url(item["url"])
+    if existing is not None and existing["estimated_total_value"] is not None:  # from before the site used the API
+        fields["deal_score"] = _compute_deal_score(existing["estimated_total_value"], fields["current_bid"], fields["currency"])
     item_id = existing["id"] if existing else db.insert_item(site_id, item["url"], label)
     db.update_item_fields(item_id, fields)
 
